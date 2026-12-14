@@ -1,6 +1,8 @@
 # Agent Installation Guide · 上元灯市 (`antigravity-lantern-fair`)
 
-> This document is written for AI coding agents (Antigravity, Claude Code, Codex, Cursor, etc.). Follow the steps in order, use the structured checks below, and report the final status concisely to the user.
+> This document is written for external AI coding agents (Claude Code, Codex, Cursor, etc.). Follow the steps in order, use the structured checks below, and report the final status concisely to the user.
+>
+> **Note for agents running inside Antigravity itself**: Antigravity's built-in safety policy normally prohibits an agent from attaching to or injecting into its own host process via CDP. Do not attempt to bypass that boundary—instead, you may audit the code or run `npm test`, and give the user the one-line terminal command below to run in their own system shell.
 
 ## Overview & Safety Invariants
 

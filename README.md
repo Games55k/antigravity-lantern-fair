@@ -44,27 +44,9 @@
 
 > 零第三方依赖，**无需 `npm install`**。需要 **Node.js >= 22.13**（macOS / Linux 下 `install.sh` 会自动兜底使用 Antigravity 内置的 `agy-node`）。
 
-### 🤖 交给 Agent 自动安装（推荐）
+### ⚡ 终端一键安装（推荐）
 
-内置专为 AI Agent 编写的安装指南 [docs/AGENT_INSTALL.md](docs/AGENT_INSTALL.md)。直接把下面这句话发给 Antigravity / Claude Code / Codex / Cursor 即可自动完成安装与验证：
-
-```text
-请参考 https://github.com/Games55k/antigravity-lantern-fair 的 docs/AGENT_INSTALL.md，帮我安装并启用上元灯市插件，完成后确认运行状态。
-```
-
-### 👀 本地浏览器预览
-
-无需连接 Antigravity，可先在浏览器里切换「原生 / 灯市」、体验深浅色、模拟思考、打铁花与上下文压缩燃放：
-
-```sh
-npm run preview
-```
-
-打开 <http://127.0.0.1:4277/> 即可体验。
-
-### 💻 安装为 Antigravity 插件（Plugin + Sidecar）
-
-需要 Antigravity 已开启 CDP 调试端口（默认自动读取 `DevToolsActivePort`，也可通过 `AG_CDP_PORT` 指定）：
+需要 Antigravity 已开启 CDP 调试端口（默认自动读取 `DevToolsActivePort`，也可通过 `AG_CDP_PORT` 指定）。直接打开系统终端运行：
 
 **macOS / Linux**
 
@@ -72,7 +54,9 @@ npm run preview
 # 远程一键安装（无需提前 clone）
 curl -fsSL https://raw.githubusercontent.com/Games55k/antigravity-lantern-fair/main/install.sh | sh
 
-# 本地目录安装 / 状态 / 卸载
+# 或先 clone 查看源码再安装
+git clone https://github.com/Games55k/antigravity-lantern-fair.git
+cd antigravity-lantern-fair
 sh ./install.sh                            # 安装至 ~/.gemini/config/plugins/antigravity-lantern-fair 并立即生效
 sh ./install.sh --status                   # 查看插件、CDP 端口、守护进程与遥测状态
 sh ./install.sh --uninstall                # 彻底卸载插件并恢复原生输入框
@@ -82,6 +66,8 @@ sh ./install.sh --uninstall --purge-data   # 卸载并一并清除日志与用�
 **Windows (PowerShell)**
 
 ```powershell
+git clone https://github.com/Games55k/antigravity-lantern-fair.git
+cd antigravity-lantern-fair
 npm run install:plugin                     # 安装为 Antigravity Plugin + Sidecar 并立即生效
 npm run status                             # 查看运行状态
 npm run uninstall:plugin                   # 彻底卸载插件并恢复原生输入框
@@ -94,6 +80,26 @@ sh ~/.gemini/config/plugins/antigravity-lantern-fair/install.sh --uninstall
 ```
 
 > 仅需临时试用或前台调试时，也可在仓库目录直接运行 `npm run inject`（单次注入）、`npm start`（前台守护）或 `npm run remove`（移除当前注入）。
+
+### 👀 本地浏览器预览
+
+无需连接 Antigravity，可先在浏览器里切换「原生 / 灯市」、体验深浅色、模拟思考、打铁花与上下文压缩燃放：
+
+```sh
+npm run preview
+```
+
+打开 <http://127.0.0.1:4277/> 即可体验。
+
+### 🤖 使用 AI Agent 辅助安装
+
+仓库内置了面向 AI Agent 的安装指南 [docs/AGENT_INSTALL.md](docs/AGENT_INSTALL.md)，可交给 **Claude Code / Codex / Cursor** 等外部终端 Agent 自动完成检查、安装与验证：
+
+```text
+请参考 https://github.com/Games55k/antigravity-lantern-fair 的 docs/AGENT_INSTALL.md，帮我安装并启用上元灯市插件，完成后确认运行状态。
+```
+
+> **提示**：Antigravity 内置 Agent 出于宿主安全策略，通常会拒绝连接并注入自身运行的宿主进程；如果你是在 Antigravity 里直接提问，建议先让它帮忙审查代码，再自己把上方的一行安装命令粘贴到系统终端执行。
 
 ---
 
