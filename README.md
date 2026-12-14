@@ -14,7 +14,7 @@
 
 <br />
 
-<img src="docs/preview-dark.png" alt="上元灯市深色模式预览" width="100%" />
+<img src="docs/preview-dark.gif" alt="上元灯市深色模式动态预览" width="100%" />
 
 </div>
 
@@ -35,7 +35,7 @@
 自动跟随 Antigravity 宿主深浅色主题切换，保留原生工具栏与按钮可读性。
 
 <p align="center">
-  <img src="docs/preview-light.png" alt="上元灯市浅色模式预览" width="100%" />
+  <img src="docs/preview-light.gif" alt="上元灯市浅色模式动态预览" width="100%" />
 </p>
 
 ---
