@@ -1,0 +1,36 @@
+{
+  "name": "antigravity-lantern-fair",
+  "version": "0.1.0",
+  "description": "上元灯市 · Antigravity 输入框微缩灯街皮肤。闲时摊前人来人往，思考时提灯穿街过桥，完成时绽放打铁花，檐角鞭炮随上下文接长。",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/inject.mjs --watch",
+    "install:plugin": "node src/install-plugin.mjs --install",
+    "uninstall:plugin": "node src/install-plugin.mjs --uninstall",
+    "inject": "node src/inject.mjs",
+    "remove": "node src/remove.mjs",
+    "status": "node src/inject.mjs --status",
+    "preview": "node preview/serve.mjs",
+    "test": "node test/run-tests.mjs && node --test test/telemetry-binding.mjs test/lifecycle.mjs"
+  },
+  "keywords": [
+    "antigravity",
+    "composer",
+    "skin",
+    "lantern-festival",
+    "cdp"
+  ],
+  "author": "Games55k",
+  "homepage": "https://github.com/Games55k/antigravity-lantern-fair#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Games55k/antigravity-lantern-fair.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Games55k/antigravity-lantern-fair/issues"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,16 @@
+# Local runtime state & user overrides
+config.json
+.daemon.pid
+daemon.lock.json
+daemon.log
+
+# Offline Blender scene exports
+*.blend
+*.blend1
+
+# Dependencies & OS/Python artifacts
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

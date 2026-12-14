@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "sparksEnabled": true,
+  "fireworksEnabled": true,
+  "contextMeterEnabled": true,
+  "cacheGlowEnabled": true,
+  "targetFps": 30,
+  "pollIntervalMs": 2000
+}

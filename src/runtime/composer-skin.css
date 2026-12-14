@@ -1,0 +1,310 @@
+/* The host owns layout, input focus, tool positions and popup stacking. */
+.surface-composer[data-ag-cny27-shell] {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  overflow: visible !important;
+}
+[data-ag-cny27-card="static"] { position: relative !important; }
+[data-ag-cny27-card] {
+  --cny-edge: #ac7444;
+  --cny-rule: #bd844b70;
+  --cny-stroke: #91603b;
+  --cny-ink: #fff0d9;
+  --cny-placeholder: #d2c1ae;
+  --cny-paper: linear-gradient(110deg, #301d19, #211918 58%, #261916);
+  --cny-deck: linear-gradient(110deg,#30211d,#211b1a 64%,#2a1f1c);
+  isolation: isolate;
+  overflow: visible !important;
+  border-radius: 14px !important;
+  border-color: var(--cny-edge) !important;
+  background: var(--cny-paper) !important;
+  color: var(--cny-ink) !important;
+  box-shadow: 0 0 0 1px var(--cny-stroke), 0 4px 12px #4a1a000f !important;
+}
+html[data-ag-cny27-theme="light"] [data-ag-cny27-card] {
+  --cny-paper: linear-gradient(105deg, #fffaed, #f7e6c9 62%, #f7d6a6);
+  --cny-ink: #391f18;
+  --cny-placeholder: #745d50;
+  --cny-rule: #97511d56;
+  --cny-stroke: #cd9560;
+  --cny-edge: #b6672d;
+  --cny-deck: linear-gradient(105deg,#fff7e6,#fffaf1 65%,#fdf1da);
+}
+[data-ag-cny27-card]:focus-within { box-shadow: 0 0 0 1px var(--cny-edge), 0 2px 12px #ef8f1817 !important; }
+[data-ag-cny27-card] :is([contenteditable="true"], textarea) {
+  color: var(--cny-ink) !important;
+  caret-color: #e7792e;
+  background-color: transparent !important;
+}
+[data-ag-cny27-card] [contenteditable="true"] + p.pointer-events-none {
+  color: var(--cny-placeholder) !important;
+  opacity: 1 !important;
+}
+[data-ag-cny27-card] :is([data-testid="send-button"], [data-testid="input-send-button"],
+  [data-testid="input-cancel-button"], [data-testid="voice-start-button"]):not(:disabled) {
+  background: radial-gradient(ellipse at 25% 0, #d45431, #9d2414 78%) !important;
+  color: #fff4d6 !important;
+  border-radius: 50% !important;
+  box-shadow: inset 0 0 0 1px #fcc379, inset 0 0 0 2px #952f19, inset 0 0 0 3px #f4b76b88 !important;
+}
+/* Antigravity draws the voice glyph in a sibling over its button. */
+[data-ag-cny27-card] [data-testid="voice-start-button"]:not(:disabled) + .pointer-events-none {
+  color: #fff4d6 !important;
+}
+.ag-cny27-stage {
+  position: absolute !important;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none !important;
+  user-select: none !important;
+  z-index: -1;
+}
+@property --cny-inset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.ag-cny27-painting {
+  position: absolute;
+  right: 0;
+  top: calc(var(--cny-cut) - 1px);
+  transform: translateY(-100%);
+  overflow: hidden;
+  background: #331819;
+  mask-image: linear-gradient(to right,transparent var(--cny-inset),#0005 calc(var(--cny-inset) + 6%),#000 calc(var(--cny-inset) + 14%));
+  transition: opacity .44s cubic-bezier(.25,.1,.25,1), --cny-inset .24s ease-out;
+}
+.ag-cny27-painting > * {
+  position: absolute;
+  height: 100%;
+  top: 0;
+}
+.ag-cny27-sky, .ag-cny27-eaves {
+  background-image: url("/src/runtime/moon-city.webp");
+  background-repeat: no-repeat;
+}
+.ag-cny27-sky {
+  left: 0;
+  width: 55%;
+  background-size: cover;
+  background-position: center 16%;
+}
+.ag-cny27-eaves {
+  left: 26%;
+  width: 51%;
+  background-size: 200% 145%;
+  background-position: right 58%;
+  mask-image: linear-gradient(to right,transparent,#000 23%);
+}
+.ag-cny27-market {
+  right: 0;
+  background: url("/src/runtime/lantern-fair.webp") center / 100% 100% no-repeat;
+  mask-image: linear-gradient(to right,transparent,#000 32%);
+}
+.ag-cny27-sparks {
+  width: 100%;
+  left: 0;
+}
+.ag-cny27-stage[data-small] .ag-cny27-painting {
+  mask-image: linear-gradient(to right,transparent var(--cny-inset),#000 calc(var(--cny-inset) + 26%));
+}
+.ag-cny27-stage[data-tall] .ag-cny27-painting {
+  mask-image: linear-gradient(to right,transparent,#000 20%), linear-gradient(transparent,#000 40%);
+  mask-composite: intersect;
+}
+.ag-cny27-stage[data-filled] .ag-cny27-painting { opacity: .155; transition-duration: .14s, .1s; }
+html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-painting { opacity: .1; }
+
+/* The opaque lower rail always starts above the actual controls. */
+.ag-cny27-rail {
+  position: absolute;
+  inset: var(--cny-cut) 0 0;
+  background: var(--cny-deck);
+  box-shadow: inset 0 1px var(--cny-rule);
+}
+.ag-cny27-stage[data-state="complete"] .ag-cny27-market { animation: cny27-flower 1.15s ease-out; }
+@keyframes cny27-flower {
+  0% { filter: brightness(1.6); }
+  100% { filter: brightness(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-cny27-market { animation: none !important; }
+  .ag-cny27-painting { transition: none; }
+}
+
+/* Each street is one half of the Cycles render, in camera coordinates.
+   The separate foreground and visitors scale with their own street. */
+.ag-cny27-frieze {
+  position: absolute !important;
+  bottom: calc(100% + var(--cny-shelf, 0px) - 1px);
+  left: 0;
+  right: 0;
+  height: 56px;
+  z-index: 2;
+  container: cny27-rim / inline-size;
+  pointer-events: none !important;
+  user-select: none !important;
+}
+.ag-cny27-frieze * {
+  position: absolute !important;
+  bottom: 0;
+  pointer-events: none !important;
+}
+.ag-cny27-parade, .ag-cny27-garden {
+  width: 256px;
+  height: 56px;
+  background: url("/src/runtime/market-rim.webp") left bottom / 512px 56px no-repeat;
+}
+.ag-cny27-parade { left: 5px; transform-origin: left bottom; }
+.ag-cny27-garden { right: 3px; transform-origin: right bottom; background-position: right bottom; }
+/* Let text take priority. On the way back, wait out short gaps between
+   messages before revealing the street. Keep the hit-test geometry still. */
+.ag-cny27-parade, .ag-cny27-garden, .ag-cny27-passage {
+  transition: opacity .48s cubic-bezier(.24,.08,.25,1) .09s;
+}
+.ag-cny27-frieze [data-obstructed] {
+  opacity: 0;
+  transition: opacity .17s cubic-bezier(.4,0,.4,1);
+}
+.ag-cny27-embers { left: 156px; width: 64px; height: 56px; }
+.ag-cny27-walkers, .ag-cny27-visitors {
+  left: 0;
+  width: 256px;
+  height: 56px;
+  max-width: none;
+}
+.ag-cny27-frieze .ag-cny27-garland {
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity .17s ease-out, visibility 0s linear .17s;
+  left: calc(100% - 16px);
+  top: 0;
+  bottom: auto;
+  width: 64px;
+  height: 134px;
+  max-width: none;
+}
+.ag-cny27-frieze .ag-cny27-garland[data-clipped] { display: none; }
+.ag-cny27-frieze .ag-cny27-garland[data-visible] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity .38s ease-out;
+}
+.ag-cny27-tablet {
+  left: 26px;
+  bottom: 8.5px;
+  width: 70px;
+  height: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  font: 650 11px/1 "Songti SC","Noto Serif SC",serif;
+  color: #ffdfa1;
+  text-shadow: 0 1px #2c0f04, 0 0 5px #ff9b304d;
+  white-space: nowrap;
+}
+.ag-cny27-tablet[data-counting]::before { content: "\8ddd\6625\8282"; }
+.ag-cny27-tablet[data-counting]::after { content: "\5929"; }
+.ag-cny27-tablet .ag-cny27-days {
+  position: static !important;
+  font: 700 13px/1.1 "Songti SC",serif;
+  letter-spacing: 1px;
+  color: #fff5c8;
+}
+.ag-cny27-tablet[data-counting] .ag-cny27-days {
+  font: bold 14px/1 "Times New Roman",serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0;
+  color: #ffe298;
+}
+.ag-cny27-days::before { content: attr(data-value); }
+.ag-cny27-parade::before, .ag-cny27-garden::before,
+.ag-cny27-parade::after, .ag-cny27-garden::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ag-cny27-parade::before, .ag-cny27-garden::before {
+  will-change: opacity;
+  animation: cny27-candle 3.8s ease-in-out infinite alternate;
+}
+.ag-cny27-parade::before {
+  background:
+    radial-gradient(circle 12px at 16px 32px,#ffbf527d,#fe65103d 44%,transparent),
+    radial-gradient(circle 12px at 106px 32px,#ffbd507d,#fe65103d 44%,transparent),
+    radial-gradient(ellipse 18px 12px at 147px 40px,#ff953544,transparent);
+}
+.ag-cny27-garden::before {
+  animation-delay: -2.2s;
+  background:
+    radial-gradient(circle 11px at 56px 32px, #ffa846a6, #ff631939 42%,transparent),
+    radial-gradient(circle 10px at 128px 32px, #ffb24c9e, #ff681c47 39%,transparent),
+    radial-gradient(ellipse 48px 13px at 184px 38px, #ff952966,transparent);
+}
+.ag-cny27-parade::after, .ag-cny27-garden::after {
+  opacity: .54;
+  transition: opacity .55s;
+}
+.ag-cny27-parade::after {
+  background: radial-gradient(ellipse 24px 24px at 188px 33px,#ffdf8d9e,#ff7b0f66 44%,transparent);
+}
+.ag-cny27-garden::after {
+  background: radial-gradient(ellipse 24px 20px at 171px 41px,#ffb25780,transparent);
+}
+.ag-cny27-stage:is([data-state="sending"],[data-busy]) ~ .ag-cny27-frieze :is(.ag-cny27-parade,.ag-cny27-garden)::after {
+  animation: cny27-candle 1.05s ease-in-out infinite alternate;
+}
+.ag-cny27-stage[data-busy] ~ .ag-cny27-frieze .ag-cny27-garden::after { animation-delay: -.84s; }
+.ag-cny27-stage[data-state="complete"] ~ .ag-cny27-frieze :is(.ag-cny27-parade,.ag-cny27-garden)::before {
+  animation: cny27-flare 1.2s ease-out;
+}
+@keyframes cny27-candle {
+  0% { opacity: .43; }
+  41% { opacity: .82; }
+  56% { opacity: .68; }
+  100% { opacity: 1; }
+}
+@keyframes cny27-flare {
+  0%, 21% { filter: brightness(1.9); opacity: 1; }
+  100% { filter: none; opacity: .45; }
+}
+.ag-cny27-passage {
+  left: 0;
+  width: 100%;
+  height: 56px;
+}
+@starting-style {
+  .ag-cny27-parade, .ag-cny27-garden, .ag-cny27-passage,
+  .ag-cny27-frieze .ag-cny27-garland[data-visible],
+  .ag-cny27-painting { opacity: 0; }
+}
+@container cny27-rim (max-width: 575px) {
+  .ag-cny27-garden { transform: scale(.83); }
+  .ag-cny27-parade { transform: scale(.94); }
+}
+@container cny27-rim (max-width: 465px) {
+  .ag-cny27-garden { transform: scale(.69); }
+  .ag-cny27-parade { transform: scale(.78); }
+}
+@container cny27-rim (max-width: 385px) {
+  .ag-cny27-passage { display: none; }
+  .ag-cny27-parade { transform: scale(.94); width: 122px; }
+  .ag-cny27-embers, .ag-cny27-visitors, .ag-cny27-parade::after { display: none; }
+  .ag-cny27-garden { transform: scale(.81); }
+}
+@container cny27-rim (max-width: 331px) {
+  .ag-cny27-garden { display: none; }
+  .ag-cny27-parade { width: 256px; transform: scale(.82); }
+  .ag-cny27-embers, .ag-cny27-visitors, .ag-cny27-parade::after { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-cny27-frieze *, .ag-cny27-frieze *::before, .ag-cny27-frieze *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

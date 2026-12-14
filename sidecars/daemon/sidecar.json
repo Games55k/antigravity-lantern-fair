@@ -1,0 +1,8 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "上元灯市 · Lantern Fair",
+  "description": "Offline Lantern Festival composer skin injector and read-only local context telemetry daemon for Antigravity.",
+  "has_web_ui": false
+}

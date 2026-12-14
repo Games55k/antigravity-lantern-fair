@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>上元灯市 · Antigravity 输入框</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing: border-box; }
+    html {
+      --paper: #151211;
+      --haze: #2a1e19;
+      --ink: #fae8c9;
+      --muted: #bcaa98;
+      --line: #b396783e;
+      --gold: #e8ae6c;
+      --active: #54321f;
+      --native: #252525;
+      color-scheme: dark;
+    }
+    html[data-theme="light"] {
+      --paper: #f3ede2;
+      --haze: #fff7e6;
+      --ink: #3a2118;
+      --muted: #745a44;
+      --line: #85664840;
+      --gold: #a7421a;
+      --active: #f3daba;
+      --native: #fff;
+      color-scheme: light;
+    }
+    body {
+      margin:0;
+      min-height:100svh;
+      display:grid;
+      place-items:center;
+      background:radial-gradient(ellipse at 57% 46%, var(--haze), var(--paper) 66%);
+      color:var(--ink);
+      font:14px/1.5 -apple-system, "PingFang SC", sans-serif;
+    }
+    main { width:min(768px,calc(100% - 48px)); min-width:0; padding:32px 0; }
+    header, footer, h1, nav, .row, .actions, label, button { display:flex; align-items:center; gap:12px; }
+    header, footer, .row { justify-content:space-between; }
+    header { margin-bottom:74px; }
+    h1 { margin:0; font:600 26px/1.3 "Songti SC", "STSong", serif; letter-spacing:.15em; gap:9px; }
+    h1 span {
+      font:600 11px/1.4 "Songti SC",serif;
+      letter-spacing:.08em;
+      writing-mode:vertical-rl;
+      padding:4px 2px;
+      color:#ffe8bd;
+      border-radius:3px;
+      background:#a03621;
+      box-shadow:inset 0 0 0 2px #a03621,inset 0 0 0 3px #ffdda870;
+    }
+    button {
+      padding:0;
+      background:none;
+      border:0;
+      justify-content:center;
+      font:inherit;
+      color:inherit;
+      cursor:pointer;
+      white-space:nowrap;
+      gap:6px;
+    }
+    button:hover { color:var(--gold); }
+    button:focus-visible, input:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+    nav, footer { color:var(--muted); font-size:13px; }
+    .switch { display:flex; gap:1px; border:1px solid var(--line); border-radius:8px; padding:3px; }
+    .switch button { padding:4px 14px; border-radius:5px; }
+    [aria-pressed="true"] { color:var(--gold); }
+    .switch [aria-pressed="true"] { background:var(--active); }
+    #b-theme { width:30px; height:30px; }
+    svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+    [data-theme="light"] .sun, [data-theme="dark"] .moon { display:none; }
+    /* Match the desktop composer, including its dense secondary status row. */
+    .surface-composer {
+      container-type:inline-size;
+      padding:1px;
+      background:var(--native);
+      border-radius:21px;
+      box-shadow:0 0 0 4px var(--native), 0 0 0 5px var(--line);
+    }
+    .surface-composer-card {
+      padding:4px;
+      overflow:visible;
+      border:0;
+      border-radius:13px;
+      background:var(--native);
+    }
+    .editor-shell { position:relative; font-size:14px; line-height:24px; }
+    .mock-editor {
+      outline:none;
+      padding:8px;
+      min-height:40px;
+      white-space:pre-wrap;
+      overflow-wrap:anywhere;
+    }
+    .mock-placeholder {
+      position:absolute;
+      inset:8px;
+      margin:0;
+      opacity:.68;
+      pointer-events:none;
+      white-space:nowrap;
+      text-overflow:ellipsis;
+      overflow:hidden;
+    }
+    .agy-composer-footer {
+      height:32px;
+      font-size:12px;
+      gap:8px;
+      white-space:nowrap;
+    }
+    .agy-composer-footer .actions { gap:6px; }
+    .agy-composer-footer .actions > span { display:flex; align-items:center; gap:4px; }
+    .agy-composer-footer svg { width:14px; height:14px; flex:none; }
+    .attach { width:30px; justify-content:center; }
+    .agy-composer-footer .actions > .model { gap:6px; }
+    .model .gem { width:13px; height:13px; }
+    .usage {
+      margin-left:auto;
+      font-size:11px;
+      font-weight:550;
+      font-variant-numeric:tabular-nums;
+    }
+    .usage svg { width:12px; height:12px; stroke-width:1.9; }
+    .usage .hit { color:#5caaff; font-weight:650; }
+    html[data-theme="light"] .usage .hit { color:#1476cf; }
+    .dial {
+      display:inline-block;
+      width:12px;
+      height:12px;
+      border-radius:50%;
+      background:conic-gradient(#3284d7 var(--progress), #828a9a52 0);
+      mask:radial-gradient(circle,transparent 47%,#000 52%);
+    }
+    .agy-composer-footer .tools { gap:12px; }
+    .mic { width:18px; justify-content:center; }
+    .mock-send { height:28px; width:28px; border-radius:50%; background:#eee; color:#151515; }
+    html[data-theme="light"] .mock-send { background:#111; color:white; }
+    .mock-send svg { width:17px; height:17px; stroke-width:1.9; }
+    @container (max-width:680px) {
+      .agy-composer-footer .usage { display:none; }
+      .agy-composer-footer .tools { margin-left:auto; }
+    }
+    @container (max-width:370px) {
+      .model .variant, .agy-composer-footer .tools .turbo { display:none; }
+      .mock-placeholder { max-width:58%; }
+    }
+    [hidden] { display:none !important; }
+    footer { margin-top:22px; flex-wrap:wrap; gap:14px; }
+    footer .actions { gap:22px; }
+    footer svg { width:16px; height:16px; }
+    footer input { width:105px; accent-color:var(--gold); margin:0; }
+    footer > .actions { flex-wrap:wrap; }
+    footer .actions.presets { gap:7px; }
+    .presets button { padding:2px 8px; border-radius:5px; border:1px solid var(--line); }
+    output { font-variant-numeric:tabular-nums; color:var(--gold); min-width:32px; }
+    footer[inert] { opacity:.35; }
+    ::view-transition-group(root) { animation-duration:.32s; }
+    @media(max-width:520px) {
+      main { width:calc(100% - 28px); }
+      h1 { font-size:20px; gap:5px; }
+      .switch button { padding:4px 9px; }
+      nav { gap:6px; }
+      footer { font-size:12px; }
+      footer .actions { gap:12px; }
+      footer input { width:80px; }
+      label { gap:7px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>上元灯市<span>丁未</span></h1>
+      <nav aria-label="预览方式">
+        <div class="switch">
+          <button id="native" aria-pressed="false">原生</button>
+          <button id="fair" aria-pressed="true">灯市</button>
+        </div>
+        <button id="b-theme" aria-label="切换深浅色" title="切换深浅色">
+          <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+          <svg class="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"/></svg>
+        </button>
+      </nav>
+    </header>
+    <div class="surface-composer" data-testid="agent-input-box">
+      <div class="surface-composer-card">
+        <div class="editor-shell">
+          <div class="mock-editor" contenteditable="true" role="combobox" aria-expanded="false" aria-label="消息"></div>
+          <p class="mock-placeholder pointer-events-none">Ask anything, @ to mention, / for actions</p>
+        </div>
+        <div class="row agy-composer-footer" data-testid="composer-footer">
+          <div class="actions">
+            <span class="attach"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="model" data-testid="model-selector-trigger">
+              <svg class="gem" viewBox="0 0 24 24">
+                <defs><linearGradient id="gem-fill" x2=".7" y2="1"><stop stop-color="#4aa0ff"/><stop offset=".42" stop-color="#796aff"/><stop offset=".75" stop-color="#ed5f53"/><stop offset="1" stop-color="#fdc845"/></linearGradient></defs>
+                <path stroke="none" fill="url(#gem-fill)" d="M12 0Q13 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0"/>
+              </svg>
+              <span>Gemini<span class="variant"> 4 Neon High</span></span>
+              <svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+            </span>
+          </div>
+          <div class="actions usage" aria-label="模拟用量数据">
+            <svg viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg>
+            <span><svg viewBox="0 0 20 16"><path d="M1 8H5l2-7 5 14 2-7h5"/></svg>180.5</span>·
+            <span><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="7" ry="3"/><path d="M3 5v10a7 3 0 0 0 14 0V5M3 10a7 3 0 0 0 14 0"/></svg>4.7M</span>·
+            <span class="hit">93.2%</span>
+            <span><i class="dial" style="--progress:91%"></i>5h 91% · Wk 54%</span>
+            <span><i class="dial" id="mock-dial" style="--progress:42%"></i><span id="mock-level">42%</span> · 3T</span>
+          </div>
+          <div class="actions tools">
+            <span class="turbo"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v7c0 5 5 8 8 10 3-2 8-5 8-10V5zM11 6l-2 6h5l-2 6"/></svg>Turbo<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>
+            <span class="mic"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></span>
+            <button class="mock-send" data-testid="send-button" aria-label="模拟发送">
+              <svg class="wave" viewBox="0 0 24 24"><path d="M4 10v4m5-9v14m5-11v8m5-5v3m0-12v5m-2.5-2.5h5"/></svg>
+              <svg class="arrow" viewBox="0 0 24 24" hidden><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+            </button>
+            <button class="mock-send" id="cancel" data-testid="input-cancel-button" aria-label="停止" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" fill="currentColor" rx="2"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer>
+      <div class="actions">
+        <button id="b-fw"><svg viewBox="0 0 24 24"><path d="M12 2v6m7-3-4 4m7 3h-6m3 7-4-4M5 19l4-4m-7-3h6M5 5l4 4m3 5v8"/></svg>打铁花</button>
+        <button id="b-think" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg><span>模拟思考</span></button>
+      </div>
+      <div class="actions">
+        <label>上下文 <input id="s-ctx" type="range" min="0" max="100" value="42"><output id="v-ctx" for="s-ctx">42%</output></label>
+        <div class="actions presets">
+          <button id="b-compact">模拟压缩</button>
+          <button id="b-high">高占用</button>
+        </div>
+      </div>
+    </footer>
+  </main>
+  <script src="/src/runtime/lantern-composer.js"></script>
+  <script type="module">
+    const get = id => document.getElementById(id);
+    const editor = document.querySelector('.mock-editor');
+    const placeholder = document.querySelector('.mock-placeholder');
+    const send = document.querySelector('[data-testid="send-button"]');
+    editor.oninput = () => {
+      const filled = Boolean(editor.textContent.trim());
+      placeholder.hidden = filled;
+      send.querySelector('.wave').toggleAttribute('hidden', filled);
+      send.querySelector('.arrow').toggleAttribute('hidden', !filled);
+    };
+    const cssText = await fetch('/src/runtime/composer-skin.css').then(r => r.text());
+    const ctl = window.__agCny27Voxel = window.__agCny27VoxelFactory({cssText, initialContextPct:42});
+    function think(on) {
+      get('b-think').setAttribute('aria-pressed', on);
+      get('b-think').querySelector('span').textContent = on ? '模拟完成' : '模拟思考';
+      get('cancel').hidden = !on;
+      send.hidden = on;
+    }
+    function setSkin(enabled) {
+      think(false);
+      get('native').setAttribute('aria-pressed', !enabled);
+      get('fair').setAttribute('aria-pressed', enabled);
+      document.querySelector('footer').inert = !enabled;
+      // Crossfade the local comparison without delaying real host teardown.
+      const apply = () => ctl.syncConfig({ enabled });
+      if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        document.startViewTransition(apply);
+      } else apply();
+    }
+    get('native').onclick = () => setSkin(false);
+    get('fair').onclick = () => setSkin(true);
+    get('b-theme').onclick = () => {
+      const html = document.documentElement;
+      html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+    };
+    get('b-fw').onclick = () => ctl.launchFirework();
+    get('b-think').onclick = () => {
+      const starting = get('cancel').hidden;
+      think(starting);
+      if (!starting) setContext(Math.min(100, get('s-ctx').valueAsNumber + 15));
+    };
+    get('cancel').onclick = () => think(false);
+    function setContext(pct, compressed = false) {
+      get('s-ctx').value = pct;
+      get('v-ctx').value = pct + '%';
+      get('mock-level').textContent = pct + '%';
+      get('mock-dial').style.setProperty('--progress', pct + '%');
+      ctl.setDemoContext(pct, compressed);
+    }
+    get('s-ctx').oninput = e => setContext(e.target.valueAsNumber);
+    get('b-compact').onclick = () => setContext(Math.min(20, Math.floor(get('s-ctx').valueAsNumber / 2)), true);
+    get('b-high').onclick = () => setContext(92);
+    send.onclick = () => {
+      editor.textContent = '';
+      editor.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    editor.onkeydown = e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !send.hidden) {
+        e.preventDefault();
+        send.click();
+      }
+    };
+  </script>
+</body>
+</html>

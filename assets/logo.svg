@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="上元灯市">
+  <defs>
+    <radialGradient id="halo" cx="50%" cy="49%" r="44%">
+      <stop offset="0%" stop-color="#ffb84d" stop-opacity="0.55" />
+      <stop offset="60%" stop-color="#e85a1c" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#e85a1c" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="silk" cx="44%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#fff4b8" />
+      <stop offset="32%" stop-color="#ff9933" />
+      <stop offset="72%" stop-color="#d92c14" />
+      <stop offset="100%" stop-color="#87140b" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffe79e" />
+      <stop offset="50%" stop-color="#f2a93b" />
+      <stop offset="100%" stop-color="#b86b1d" />
+    </linearGradient>
+    <linearGradient id="frame" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5c2416" />
+      <stop offset="100%" stop-color="#2e110a" />
+    </linearGradient>
+  </defs>
+  <!-- Ambient warm halo (works on both dark and light backgrounds) -->
+  <circle cx="64" cy="62" r="54" fill="url(#halo)" />
+  <!-- Hanging cord -->
+  <rect x="61.5" y="12" width="5" height="14" rx="2.5" fill="url(#frame)" />
+  <circle cx="64" cy="14" r="4" fill="none" stroke="url(#gold)" stroke-width="2.5" />
+  <!-- Top crown cap -->
+  <path d="M44 26 h40 l-4 7 H48 z" fill="url(#frame)" stroke="url(#gold)" stroke-width="2" stroke-linejoin="round" />
+  <rect x="48" y="31" width="32" height="4" rx="1.5" fill="url(#gold)" />
+  <!-- Lantern silk body -->
+  <ellipse cx="64" cy="61" rx="34" ry="27" fill="url(#silk)" stroke="#4a160c" stroke-width="2.6" />
+  <!-- Inner ribs -->
+  <ellipse cx="64" cy="61" rx="20" ry="26.5" fill="none" stroke="#6e190b" stroke-opacity="0.65" stroke-width="2" />
+  <ellipse cx="64" cy="61" rx="8" ry="26.8" fill="none" stroke="#ffdf8a" stroke-opacity="0.5" stroke-width="1.6" />
+  <!-- Subtle outer gold rim -->
+  <ellipse cx="64" cy="61" rx="32.4" ry="25.4" fill="none" stroke="#ffd27d" stroke-opacity="0.55" stroke-width="1.4" />
+  <!-- Bottom cap -->
+  <rect x="48" y="86" width="32" height="4.5" rx="1.5" fill="url(#gold)" />
+  <path d="M46 90.5 h36 l-5 5.5 H51 z" fill="url(#frame)" stroke="url(#gold)" stroke-width="1.8" stroke-linejoin="round" />
+  <!-- Tassel bead and silk fringe -->
+  <circle cx="64" cy="99" r="3.6" fill="url(#gold)" stroke="#5c2416" stroke-width="1.2" />
+  <path d="M60.5 102.5 L57.5 115 M64 103 L64 116 M67.5 102.5 L70.5 115" stroke="#d92c14" stroke-width="2.8" stroke-linecap="round" />
+  <path d="M62 103 L61 114.5 M66 103 L67 114.5" stroke="#ff8933" stroke-width="1.6" stroke-linecap="round" />
+</svg>
