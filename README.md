@@ -120,6 +120,9 @@ sh ~/.gemini/config/plugins/antigravity-lantern-fair/install.sh --uninstall
 - **严格只读遥测**：上下文优先读取当前输入框内 Dashboard 的 `Context window` 读数；未检测到时，仅以 `{ readOnly: true }` + `PRAGMA query_only = ON` 读取当前会话数据库。
 - **进程安全与自动回收**：PID 锁记录进程令牌与命令行校验，避免误杀无关进程；页面端启用心跳租约，守护进程异常退出或被强杀后仍会自动恢复原生界面。
 
+> [!NOTE]
+> **非官方社区项目说明**：本项目为独立开源的纯前端视觉美化插件，与 Google / Antigravity 官方无关。它**不接触任何账号凭证或 OAuth Token，不拦截、代理或修改任何模型 API 请求，也不改写宿主安装文件**；但因 Antigravity 尚未开放原生输入框主题 API，皮肤需借助本机回环 CDP 注入样式，请根据个人环境与 [Antigravity 服务条款](https://antigravity.google/terms) 自行评估使用。
+
 ---
 
 <details>
