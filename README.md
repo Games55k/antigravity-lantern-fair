@@ -14,7 +14,11 @@
 
 <br />
 
-<img src="docs/preview-dark.gif" alt="上元灯市深色模式动态预览" width="100%" />
+<a href="https://cdn.jsdelivr.net/gh/Games55k/antigravity-lantern-fair@main/film/lantern-fair-share.mp4">
+  <img src="film/cover.jpg" alt="鲤鱼灯特写，点击播放《上元灯市》3D 宣传片" width="100%" />
+</a>
+
+**[▶ 播放《上元灯市》](https://cdn.jsdelivr.net/gh/Games55k/antigravity-lantern-fair@main/film/lantern-fair-share.mp4)** · 40 秒 · 原创配乐《桥上月》 · [MP4 文件](film/lantern-fair-share.mp4)
 
 </div>
 
@@ -35,6 +39,7 @@
 自动跟随 Antigravity 宿主深浅色主题切换，保留原生工具栏与按钮可读性。
 
 <p align="center">
+  <img src="docs/preview-dark.gif" alt="上元灯市深色模式动态预览" width="100%" />
   <img src="docs/preview-light.gif" alt="上元灯市浅色模式动态预览" width="100%" />
 </p>
 
