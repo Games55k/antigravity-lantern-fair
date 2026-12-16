@@ -6,7 +6,41 @@
   const STYLE_ID = 'ag-cny27-voxel-css';
   const OWNED_ATTR = 'data-ag-cny27-owned';
 
-  function detectLightTheme(doc) {
+  function parseColorLuminance(color) {
+    const raw = String(color || '').trim();
+    if (!raw || raw === 'transparent') return null;
+    const rgb = raw.match(
+      /^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)(?:\s*[,/]\s*([0-9.]+)(%?))?\s*\)$/i
+    );
+    if (rgb) {
+      if (rgb[4] !== undefined) {
+        const alpha = rgb[5] === '%' ? Number(rgb[4]) / 100 : Number(rgb[4]);
+        if (!Number.isFinite(alpha) || alpha < 0.8) return null;
+      }
+      return (Number(rgb[1]) * 0.299 + Number(rgb[2]) * 0.587 + Number(rgb[3]) * 0.114) / 255;
+    }
+    const srgb = raw.match(
+      /^color\(\s*srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+)(%?))?\s*\)$/i
+    );
+    if (srgb) {
+      if (srgb[4] !== undefined) {
+        const alpha = srgb[5] === '%' ? Number(srgb[4]) / 100 : Number(srgb[4]);
+        if (!Number.isFinite(alpha) || alpha < 0.8) return null;
+      }
+      return Number(srgb[1]) * 0.299 + Number(srgb[2]) * 0.587 + Number(srgb[3]) * 0.114;
+    }
+    const oklch = raw.match(/^oklch\(\s*([0-9.]+)(%?)(?:\s+[^/)]+)?(?:\s*\/\s*([0-9.]+)(%?))?\s*\)$/i);
+    if (oklch) {
+      if (oklch[3] !== undefined) {
+        const alpha = oklch[4] === '%' ? Number(oklch[3]) / 100 : Number(oklch[3]);
+        if (!Number.isFinite(alpha) || alpha < 0.8) return null;
+      }
+      return oklch[2] === '%' ? Number(oklch[1]) / 100 : Number(oklch[1]);
+    }
+    return null;
+  }
+
+  function detectLightTheme(doc, anchor) {
     try {
       const html = doc.documentElement;
       const body = doc.body;
@@ -14,13 +48,35 @@
       const explicit = html.getAttribute('data-ag-cs-theme') || html.getAttribute('data-theme') || '';
       if (explicit === 'light') return true;
       if (explicit === 'dark') return false;
-      if (html.classList.contains('light') || body?.classList?.contains('light')) return true;
-      if (html.classList.contains('dark') || body?.classList?.contains('dark')) return false;
-      const bg = getComputedStyle(body || html).backgroundColor || '';
-      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      if (m) {
-        const lum = (Number(m[1]) * 0.299 + Number(m[2]) * 0.587 + Number(m[3]) * 0.114) / 255;
-        return lum > 0.55;
+      if (html.classList.contains('light') || body?.classList?.contains('light') ||
+          body?.classList?.contains('vscode-light') || body?.classList?.contains('vscode-high-contrast-light')) return true;
+      if (html.classList.contains('dark') || body?.classList?.contains('dark') ||
+          body?.classList?.contains('vscode-dark') || body?.classList?.contains('vscode-high-contrast')) return false;
+
+      // Skip transparent or lightly tinted layers (e.g. Electron browser pane
+      // punch-through where body backgroundColor becomes rgba(0, 0, 0, 0)).
+      let el = anchor?.parentElement || null;
+      while (el) {
+        if (!el.hasAttribute?.('data-ag-cny27-card') && !el.hasAttribute?.('data-ag-cny27-shell')) {
+          const lum = parseColorLuminance(getComputedStyle(el).backgroundColor);
+          if (lum !== null) return lum > 0.55;
+        }
+        el = el.parentElement;
+      }
+      for (const node of [body, html]) {
+        if (!node) continue;
+        const lum = parseColorLuminance(getComputedStyle(node).backgroundColor);
+        if (lum !== null) return lum > 0.55;
+      }
+
+      const scheme = (getComputedStyle(html).colorScheme || getComputedStyle(body || html).colorScheme || '').trim();
+      if (scheme === 'light') return true;
+      if (scheme === 'dark') return false;
+
+      const fgLum = parseColorLuminance(getComputedStyle(body || html).color);
+      if (fgLum !== null) {
+        if (fgLum < 0.45) return true;
+        if (fgLum > 0.6) return false;
       }
     } catch {}
     return false;
@@ -1789,7 +1845,7 @@
         attributeFilter: ['data-testid', 'aria-label', 'hidden', 'aria-busy'] });
     }
     function syncTheme() {
-      const tone = detectLightTheme(doc) ? 'light' : 'dark';
+      const tone = detectLightTheme(doc, shell || card) ? 'light' : 'dark';
       if (doc.documentElement.getAttribute('data-ag-cny27-theme') !== tone) {
         doc.documentElement.setAttribute('data-ag-cny27-theme', tone);
       }
