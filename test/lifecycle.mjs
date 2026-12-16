@@ -236,3 +236,133 @@ test('syncPluginFiles copies lean plugin + sidecar bundle without dev/art files'
   assert.equal(fs.existsSync(path.join(target, 'art')), false);
   assert.equal(fs.existsSync(path.join(target, 'test')), false);
 });
+
+test('Theme detection ignores transparent body (browser pane punch-through) and preserves auto light/dark switching', () => {
+  let pollFn = null;
+  const attrs = new Map();
+  const htmlClasses = new Set();
+  const bodyClasses = new Set();
+  const styleMap = new Map();
+
+  let docRef = null;
+  const makeNode = (init = {}) => {
+    const nodeAttrs = new Map();
+    const children = [];
+    return {
+      isConnected: true,
+      get ownerDocument() { return docRef; },
+      get firstElementChild() { return children[0] ?? null; },
+      className: '',
+      dataset: {},
+      parentElement: null,
+      style: { setProperty() {}, getPropertyValue: () => '' },
+      classList: { contains: (c) => (init.classes ? init.classes.has(c) : false) },
+      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
+      removeAttribute(k) { nodeAttrs.delete(k); },
+      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
+      hasAttribute(k) { return nodeAttrs.has(k); },
+      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 600, bottom: 120, width: 600, height: 120 }),
+      clientWidth: 600,
+      clientHeight: 120,
+      getContext: () => null,
+      appendChild(child) { child.parentElement = this; children.push(child); return child; },
+      remove() {},
+      contains: () => false,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      ...init,
+    };
+  };
+
+  const html = makeNode({
+    classes: htmlClasses,
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    removeAttribute(k) { attrs.delete(k); },
+    getAttribute(k) { return attrs.get(k) ?? null; },
+  });
+  const body = makeNode({ classes: bodyClasses, parentElement: html });
+  const chatPane = makeNode({ parentElement: body });
+  const scrim = makeNode({ parentElement: chatPane });
+  const shell = makeNode({ parentElement: scrim });
+  const card = makeNode({ parentElement: shell, closest: (sel) => (sel === '.surface-composer' ? shell : null) });
+
+  styleMap.set(html, { backgroundColor: 'rgba(0, 0, 0, 0)', colorScheme: 'normal', color: 'rgb(42, 37, 32)' });
+  styleMap.set(body, { backgroundColor: 'rgba(0, 0, 0, 0)', colorScheme: 'normal', color: 'rgb(42, 37, 32)' });
+  styleMap.set(chatPane, { backgroundColor: 'rgb(250, 247, 242)' });
+  styleMap.set(scrim, { backgroundColor: 'rgba(0, 0, 0, 0.15)' });
+  styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)' });
+  styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(33, 25, 24)' });
+
+  const sandbox = {
+    performance: { now: () => 1000 },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
+    Image: class { addEventListener() {} },
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    getComputedStyle: (node) => styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'static', colorScheme: 'normal', color: '' },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setInterval(fn) { pollFn = fn; return 1; },
+    clearInterval() {},
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    document: {
+      readyState: 'complete',
+      hidden: false,
+      location: { pathname: '/' },
+      documentElement: html,
+      head: makeNode(),
+      body,
+      createElement: () => makeNode(),
+      getElementById: () => null,
+      elementFromPoint: () => null,
+      elementsFromPoint: () => [],
+      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  };
+  docRef = sandbox.document;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  const { expression } = buildInjectPayload();
+  const res = vm.runInContext(expression, ctx);
+  assert.equal(res.ok, true, res.error || 'mount failed');
+  assert.equal(typeof pollFn, 'function');
+
+  // 1. Browser pane open: body is transparent rgba(0, 0, 0, 0) + semi-transparent scrim,
+  //    but chatPane is light -> must stay light (previously misdetected as dark).
+  assert.equal(attrs.get('data-ag-cny27-theme'), 'light');
+
+  // 2. Host auto-switches to dark mode via html.dark -> must switch to dark.
+  htmlClasses.add('dark');
+  pollFn();
+  assert.equal(attrs.get('data-ag-cny27-theme'), 'dark');
+
+  // 3. Host auto-switches back to light mode -> must return to light.
+  htmlClasses.delete('dark');
+  pollFn();
+  assert.equal(attrs.get('data-ag-cny27-theme'), 'light');
+
+  // 4. Transparent body + opaque dark chatPane (without .dark class) -> must switch to dark.
+  styleMap.set(chatPane, { backgroundColor: 'rgb(30, 30, 30)' });
+  pollFn();
+  assert.equal(attrs.get('data-ag-cny27-theme'), 'dark');
+
+  // 5. All backgrounds transparent -> falls back to colorScheme / dark text color -> light.
+  styleMap.set(chatPane, { backgroundColor: 'rgba(0, 0, 0, 0)' });
+  pollFn();
+  assert.equal(attrs.get('data-ag-cny27-theme'), 'light');
+
+  sandbox.__agCny27Voxel.destroy();
+});
