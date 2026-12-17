@@ -1,0 +1,228 @@
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const transportFetch = (url, init) => {
+    const fn = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
+    return fn(url, init);
+  };
+
+  let currentConfig = null;
+  let busy = false;
+  let toastTimer = 0;
+
+  function detectThemeFromRoot() {
+    const rawVar = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+    if (rawVar) {
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background)';
+      document.documentElement.appendChild(probe);
+      const raw = getComputedStyle(probe).color;
+      probe.remove();
+      const nums = (raw.match(/[\d.]+/g) || []).map(Number);
+      if (nums.length >= 3) {
+        const scale = raw.startsWith('color(') ? 1 : 255;
+        const [r, g, b] = nums.slice(0, 3).map((v) => v / scale);
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        return lum < 0.5 ? 'dark' : 'light';
+      }
+    }
+    return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function syncTheme() {
+    const theme = detectThemeFromRoot();
+    if (document.documentElement.dataset.theme !== theme) {
+      document.documentElement.dataset.theme = theme;
+    }
+  }
+
+  function showToast(message, tone = 'ok') {
+    const el = $('toast');
+    if (!el) return;
+    clearTimeout(toastTimer);
+    el.textContent = message;
+    el.dataset.tone = tone;
+    if (message) {
+      toastTimer = setTimeout(() => {
+        el.textContent = '';
+      }, 2400);
+    }
+  }
+
+  function renderStatus(status) {
+    const pill = $('status-pill');
+    const text = $('status-text');
+    if (!pill || !text) return;
+    const windows = Number(status?.attachedWindows) || 0;
+    const port = status?.cdpPort;
+    if (windows > 0) {
+      pill.dataset.tone = 'ok';
+      text.textContent = `已连接 ${windows} 个窗口`;
+    } else if (port) {
+      pill.dataset.tone = 'pending';
+      text.textContent = '等待窗口挂载';
+    } else {
+      pill.dataset.tone = 'err';
+      text.textContent = '未检测到 CDP 端口';
+    }
+  }
+
+  function renderConfig(cfg) {
+    if (!cfg) return;
+    currentConfig = cfg;
+    const enabled = cfg.enabled !== false;
+    document.documentElement.dataset.warmBg = String(enabled && cfg.lightWarmBackground !== false);
+
+    for (const btn of document.querySelectorAll('.switch[data-key]')) {
+      const key = btn.dataset.key;
+      const on = cfg[key] !== false;
+      btn.setAttribute('aria-checked', String(on));
+      btn.disabled = busy || (key !== 'enabled' && !enabled);
+    }
+
+    const warmRow = $('warm-row');
+    const effectsCard = $('effects-card');
+    const perfCard = $('perf-card');
+    if (warmRow) warmRow.dataset.dimmed = String(!enabled);
+    if (effectsCard) effectsCard.dataset.dimmed = String(!enabled);
+    if (perfCard) perfCard.dataset.dimmed = String(!enabled);
+
+    const fps = Number(cfg.targetFps) || 30;
+    const fpsLabel = $('fps-label');
+    if (fpsLabel) fpsLabel.textContent = `${fps} FPS`;
+    for (const btn of document.querySelectorAll('.seg-btn[data-fps]')) {
+      const val = Number(btn.dataset.fps);
+      btn.setAttribute('aria-checked', String(val === fps));
+      btn.disabled = busy || !enabled;
+    }
+
+    const fwBtn = $('btn-firework');
+    if (fwBtn) fwBtn.disabled = busy || !enabled || cfg.fireworksEnabled === false;
+    const resetBtn = $('btn-reset');
+    if (resetBtn) resetBtn.disabled = busy;
+  }
+
+  async function fetchState({ silent = false } = {}) {
+    try {
+      const res = await transportFetch('/api/state', { method: 'GET', cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.config) renderConfig(data.config);
+      if (data?.status) renderStatus(data.status);
+      const pathNode = $('config-path');
+      if (pathNode && data?.configPath) {
+        pathNode.textContent = `配置文件：${data.configPath}`;
+      }
+    } catch {
+      if (!silent) showToast('无法读取插件状态，请确认守护进程正在运行', 'err');
+    }
+  }
+
+  async function patchConfig(patch, toastText = '已同步生效') {
+    if (busy) return;
+    busy = true;
+    renderConfig({ ...currentConfig, ...patch });
+    try {
+      const res = await transportFetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      busy = false;
+      if (data?.config) renderConfig(data.config);
+      if (data?.status) renderStatus(data.status);
+      showToast(toastText, 'ok');
+    } catch {
+      busy = false;
+      await fetchState({ silent: true });
+      showToast('保存配置失败，请稍后重试', 'err');
+    }
+  }
+
+  async function resetAll() {
+    if (busy) return;
+    busy = true;
+    renderConfig(currentConfig);
+    try {
+      const res = await transportFetch('/api/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      busy = false;
+      if (data?.config) renderConfig(data.config);
+      if (data?.status) renderStatus(data.status);
+      showToast('已恢复默认配置', 'ok');
+    } catch {
+      busy = false;
+      await fetchState({ silent: true });
+      showToast('恢复默认失败', 'err');
+    }
+  }
+
+  async function triggerFirework() {
+    const btn = $('btn-firework');
+    if (busy || !btn || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const res = await transportFetch('/api/firework', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.ok) {
+        showToast(`已在 ${data.windows} 个窗口绽放打铁花`, 'ok');
+      } else {
+        showToast('当前没有已挂载的 Antigravity 输入框窗口', 'err');
+      }
+    } catch {
+      showToast('触发打铁花失败', 'err');
+    } finally {
+      renderConfig(currentConfig);
+    }
+  }
+
+  for (const btn of document.querySelectorAll('.switch[data-key]')) {
+    btn.addEventListener('click', () => {
+      if (!currentConfig) return;
+      const key = btn.dataset.key;
+      const next = currentConfig[key] === false;
+      const label = key === 'lightWarmBackground'
+        ? (next ? '已开启白天暖色背景' : '已关闭白天暖色背景')
+        : key === 'enabled'
+          ? (next ? '已启用上元灯市皮肤' : '已暂停上元灯市皮肤')
+          : '已同步生效';
+      void patchConfig({ [key]: next }, label);
+    });
+  }
+
+  for (const btn of document.querySelectorAll('.seg-btn[data-fps]')) {
+    btn.addEventListener('click', () => {
+      const fps = Number(btn.dataset.fps);
+      if (!fps || currentConfig?.targetFps === fps) return;
+      void patchConfig({ targetFps: fps }, `帧率上限已设为 ${fps} FPS`);
+    });
+  }
+
+  $('btn-firework')?.addEventListener('click', () => { void triggerFirework(); });
+  $('btn-reset')?.addEventListener('click', () => { void resetAll(); });
+
+  syncTheme();
+  new MutationObserver(syncTheme).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['style', 'class', 'data-theme'],
+  });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme);
+
+  void fetchState();
+  setInterval(() => {
+    if (!document.hidden && !busy) void fetchState({ silent: true });
+  }, 4000);
+})();

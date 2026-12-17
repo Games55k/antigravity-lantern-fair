@@ -49,6 +49,7 @@ Evaluate the results:
   "eligibleWindows": 1,
   "daemonPid": null,
   "daemonRunning": false,
+  "webUiPort": null,
   "sqliteReadOnlyAvailable": true,
   "latestTelemetry": { ... }
 }
@@ -109,14 +110,16 @@ Then report `http://127.0.0.1:4277/` to the user.
 
 ## Step 4: Optional Configuration
 
-Only create a user `config.json` if the user asks to customize settings:
+Users can toggle all options directly from the built-in **上元灯市** settings panel inside Antigravity's side pane (`+` menu → **上元灯市**), which writes to `config.json` and hot-syncs open windows immediately without restarting animations.
+
+To pre-configure via CLI, create `config.json`:
 
 ```sh
 mkdir -p ~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair
 cp config.example.json ~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/config.json
 ```
 
-Supported keys: `enabled`, `sparksEnabled`, `fireworksEnabled`, `contextMeterEnabled`, `cacheGlowEnabled`, `targetFps` (`15`–`120`), `pollIntervalMs` (`800`–`15000`). The running daemon hot-reloads changes automatically on the next poll tick.
+Supported keys: `enabled`, `lightWarmBackground` (default `true`), `sparksEnabled`, `fireworksEnabled`, `contextMeterEnabled`, `cacheGlowEnabled`, `targetFps` (`15`–`120`), `pollIntervalMs` (`800`–`15000`). The running daemon hot-reloads changes automatically on the next poll tick.
 
 ---
 
@@ -137,7 +140,8 @@ Supported keys: `enabled`, `sparksEnabled`, `fireworksEnabled`, `contextMeterEna
 
 Report to the user:
 1. Plugin install path (`~/.gemini/config/plugins/antigravity-lantern-fair/`) and active window count.
-2. How to disable/uninstall anytime: toggle/uninstall **上元灯市** in Antigravity's Plugins UI, or run `sh ~/.gemini/config/plugins/antigravity-lantern-fair/install.sh --uninstall` (add `--purge-data` to also clear logs/config).
+2. How to customize settings: open **上元灯市** from Antigravity's side pane (`+` menu) to toggle the light-mode warm background and all visual effects live.
+3. How to disable/uninstall anytime: toggle/uninstall **上元灯市** in Antigravity's Plugins UI, or run `sh ~/.gemini/config/plugins/antigravity-lantern-fair/install.sh --uninstall` (add `--purge-data` to also clear logs/config).
 
 ---
 

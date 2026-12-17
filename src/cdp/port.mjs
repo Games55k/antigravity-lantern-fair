@@ -38,7 +38,7 @@ export const HOST_CONFIG_PATH = path.resolve(
 );
 
 const DEFAULT_CONFIG_PATH = path.join(ROOT_DIR, 'config.example.json');
-const USER_CONFIG_PATH = path.join(DATA_DIR, 'config.json');
+export const USER_CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const LOCAL_CONFIG_PATH = path.join(ROOT_DIR, 'config.json');
 
 export function resolvePortFile(env = process.env) {
@@ -68,8 +68,9 @@ export function readCdpPort(portFile = resolvePortFile(), env = process.env, fal
   return Number.isInteger(fb) && fb > 0 && fb <= 65535 ? fb : null;
 }
 
-const DEFAULT_CONFIG = Object.freeze({
+export const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
+  lightWarmBackground: true,
   sparksEnabled: true,
   fireworksEnabled: true,
   contextMeterEnabled: true,
@@ -77,6 +78,15 @@ const DEFAULT_CONFIG = Object.freeze({
   targetFps: 30,
   pollIntervalMs: 2000,
 });
+
+const BOOLEAN_CONFIG_KEYS = [
+  'enabled',
+  'lightWarmBackground',
+  'sparksEnabled',
+  'fireworksEnabled',
+  'contextMeterEnabled',
+  'cacheGlowEnabled',
+];
 
 const configCache = new Map();
 
@@ -89,10 +99,28 @@ function statKey(filePath) {
   }
 }
 
+export function normalizeConfig(raw = {}, base = DEFAULT_CONFIG) {
+  const out = { ...DEFAULT_CONFIG, ...base };
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const key of BOOLEAN_CONFIG_KEYS) {
+      if (typeof raw[key] === 'boolean') out[key] = raw[key];
+    }
+    if (raw.targetFps !== undefined && Number.isFinite(Number(raw.targetFps))) {
+      out.targetFps = Math.round(Number(raw.targetFps));
+    }
+    if (raw.pollIntervalMs !== undefined && Number.isFinite(Number(raw.pollIntervalMs))) {
+      out.pollIntervalMs = Math.round(Number(raw.pollIntervalMs));
+    }
+  }
+  out.targetFps = Math.max(15, Math.min(120, Number(out.targetFps) || DEFAULT_CONFIG.targetFps));
+  out.pollIntervalMs = Math.max(800, Math.min(15000, Number(out.pollIntervalMs) || DEFAULT_CONFIG.pollIntervalMs));
+  return out;
+}
+
 export function readConfig(configPath = null) {
   const candidates = configPath
     ? [DEFAULT_CONFIG_PATH, configPath]
-    : [DEFAULT_CONFIG_PATH, USER_CONFIG_PATH, LOCAL_CONFIG_PATH];
+    : [DEFAULT_CONFIG_PATH, LOCAL_CONFIG_PATH, USER_CONFIG_PATH];
   const cacheId = candidates.join('|');
   const key = candidates.map(statKey).join('|');
   const hit = configCache.get(cacheId);
@@ -104,17 +132,31 @@ export function readConfig(configPath = null) {
       if (!fs.existsSync(candidate)) continue;
       const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        base = { ...base, ...parsed };
+        base = normalizeConfig(parsed, base);
       }
     } catch {
       // Ignore malformed optional override and fall back cleanly
     }
   }
-  base.targetFps = Math.max(15, Math.min(120, Number(base.targetFps) || 30));
-  base.pollIntervalMs = Math.max(800, Math.min(15000, Number(base.pollIntervalMs) || 2000));
+  base = normalizeConfig(base, DEFAULT_CONFIG);
   if (configCache.size > 16) configCache.clear();
   configCache.set(cacheId, { key, value: base });
   return { ...base };
+}
+
+export function writeConfig(patch = {}, configPath = USER_CONFIG_PATH) {
+  const current = readConfig(configPath === USER_CONFIG_PATH ? null : configPath);
+  const next = normalizeConfig(patch, current);
+  writeFileAtomicSync(configPath, JSON.stringify(next, null, 2) + '\n', 0o600);
+  configCache.clear();
+  return next;
+}
+
+export function resetConfig(configPath = USER_CONFIG_PATH) {
+  const next = { ...DEFAULT_CONFIG };
+  writeFileAtomicSync(configPath, JSON.stringify(next, null, 2) + '\n', 0o600);
+  configCache.clear();
+  return next;
 }
 
 export function isInstalledUnderPluginsDir(rootDir = ROOT_DIR) {
@@ -194,13 +236,14 @@ export function readLockInfo(lockPath = PID_FILE) {
         token: typeof parsed.token === 'string' ? parsed.token : '',
         startedAt: Number(parsed.startedAt) || 0,
         cdpPort: Number.isInteger(Number(parsed.cdpPort)) && Number(parsed.cdpPort) > 0 ? Number(parsed.cdpPort) : null,
+        webUiPort: Number.isInteger(Number(parsed.webUiPort)) && Number(parsed.webUiPort) > 0 ? Number(parsed.webUiPort) : null,
         rootDir: typeof parsed.rootDir === 'string' ? parsed.rootDir : '',
         legacy: false,
       };
     }
     const pid = Number.parseInt(raw, 10);
     if (!Number.isInteger(pid) || pid <= 0) return null;
-    return { pid, token: '', startedAt: 0, cdpPort: null, rootDir: '', legacy: true };
+    return { pid, token: '', startedAt: 0, cdpPort: null, webUiPort: null, rootDir: '', legacy: true };
   } catch {
     return null;
   }

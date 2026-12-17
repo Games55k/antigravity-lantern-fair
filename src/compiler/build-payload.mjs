@@ -44,7 +44,14 @@ function loadSources() {
   const cssText = inline(CSS_PATH);
   const runtimeCode = inline(RUNTIME_PATH);
   const cssJson = JSON.stringify(cssText);
-  sourceCache = { stamp, cssText, runtimeCode, cssJson };
+  const assetHash = crypto
+    .createHash('sha256')
+    .update(cssText)
+    .update('\0')
+    .update(runtimeCode)
+    .digest('hex')
+    .slice(0, 16);
+  sourceCache = { stamp, cssText, runtimeCode, cssJson, assetHash };
   hashCache.clear();
   exprCache.clear();
   return sourceCache;
@@ -59,9 +66,7 @@ export function buildInjectPayload(config = {}, initialTelemetry = null) {
   if (!codeHash) {
     codeHash = crypto
       .createHash('sha256')
-      .update(src.cssText)
-      .update('\0')
-      .update(src.runtimeCode)
+      .update(src.assetHash)
       .update('\0')
       .update(cfgJson)
       .digest('hex')
@@ -75,15 +80,18 @@ export function buildInjectPayload(config = {}, initialTelemetry = null) {
   if (cached) return cached;
 
   const hashJson = JSON.stringify(codeHash);
+  const assetHashJson = JSON.stringify(src.assetHash);
 
   const expression = `(() => {
   try {
     const targetHash = ${hashJson};
+    const targetAssetHash = ${assetHashJson};
     const cfg = ${cfgJson};
     const existing = globalThis.__agCny27Voxel;
-    if (existing && existing.__cny27Hash === targetHash && typeof existing.syncConfig === 'function') {
+    if (existing && existing.__cny27AssetHash === targetAssetHash && typeof existing.syncConfig === 'function') {
+      existing.__cny27Hash = targetHash;
       existing.syncConfig(cfg);
-      return { ok: true, reused: true, hash: targetHash };
+      return { ok: true, reused: true, hash: targetHash, assetHash: targetAssetHash };
     }
     try { globalThis.__agCny27PendingMount?.cancel?.(); } catch {}
     try { delete globalThis.__agCny27PendingMount; } catch {}
@@ -99,8 +107,9 @@ export function buildInjectPayload(config = {}, initialTelemetry = null) {
       try { globalThis.__agCny27Voxel?.destroy?.(); } catch {}
       const ctl = factory({ config: cfg, cssText: ${src.cssJson}, initialContextPct: ${initCtx} });
       ctl.__cny27Hash = targetHash;
+      ctl.__cny27AssetHash = targetAssetHash;
       globalThis.__agCny27Voxel = ctl;
-      return { ok: Boolean(ctl && ctl.ok), mounted: true, hash: targetHash };
+      return { ok: Boolean(ctl && ctl.ok), mounted: true, hash: targetHash, assetHash: targetAssetHash };
     };
     if (!document.documentElement || document.readyState === 'loading') {
       const onReady = () => {
@@ -111,7 +120,7 @@ export function buildInjectPayload(config = {}, initialTelemetry = null) {
         cancel() { document.removeEventListener('DOMContentLoaded', onReady); }
       };
       document.addEventListener('DOMContentLoaded', onReady, { once: true });
-      return { ok: true, deferred: true, hash: targetHash };
+      return { ok: true, deferred: true, hash: targetHash, assetHash: targetAssetHash };
     }
     return mount();
   } catch (err) {
@@ -119,11 +128,37 @@ export function buildInjectPayload(config = {}, initialTelemetry = null) {
   }
 })()`;
 
-  const result = { expression, codeHash };
+  const result = { expression, codeHash, assetHash: src.assetHash };
   if (exprCache.size > 16) exprCache.clear();
   exprCache.set(exprKey, result);
   return result;
 }
+
+export function buildConfigSyncExpression(config = {}, codeHash = '') {
+  const cfgJson = JSON.stringify(config);
+  const hashJson = JSON.stringify(String(codeHash || ''));
+  return `(() => {
+  try {
+    const api = globalThis.__agCny27Voxel;
+    if (!api || typeof api.syncConfig !== 'function') return { ok: false, unmounted: true };
+    if (${hashJson}) api.__cny27Hash = ${hashJson};
+    return api.syncConfig(${cfgJson});
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err).slice(0, 200) };
+  }
+})()`;
+}
+
+export const LAUNCH_FIREWORK_EXPRESSION = `(() => {
+  try {
+    const api = globalThis.__agCny27Voxel;
+    if (!api || typeof api.launchFirework !== 'function') return { ok: false, unmounted: true };
+    api.launchFirework();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err).slice(0, 200) };
+  }
+})()`;
 
 export function buildTelemetryPushExpression(telemetry) {
   const payloadJson = JSON.stringify({
@@ -180,7 +215,10 @@ export const TEARDOWN_EXPRESSION = `(() => {
   try {
     document.querySelectorAll('[data-ag-cny27-card]').forEach((el) => el.removeAttribute('data-ag-cny27-card'));
     document.querySelectorAll('[data-ag-cny27-shell]').forEach((el) => el.removeAttribute('data-ag-cny27-shell'));
+    document.querySelectorAll('[data-ag-cny27-warm-surface]').forEach((el) => el.removeAttribute('data-ag-cny27-warm-surface'));
     document.documentElement.removeAttribute('data-ag-cny27-theme');
+    document.documentElement.removeAttribute('data-ag-cny27-warm-bg');
+    document.documentElement.removeAttribute('data-ag-cny27-warm-surfaces');
   } catch {}
   try { delete globalThis.__agCny27Voxel; } catch {}
   try { delete globalThis.__agCny27VoxelFactory; } catch {}

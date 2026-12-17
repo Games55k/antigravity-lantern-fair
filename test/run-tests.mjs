@@ -8,8 +8,10 @@ import { isEligibleAntigravityPage } from '../src/cdp/transport.mjs';
 import { decodeFields, firstField, fieldString } from '../src/telemetry/protobuf-lite.mjs';
 import { readActiveTelemetry, isSqliteAvailable } from '../src/telemetry/context-reader.mjs';
 import {
+  buildConfigSyncExpression,
   buildInjectPayload,
   buildTelemetryPushExpression,
+  LAUNCH_FIREWORK_EXPRESSION,
   TEARDOWN_EXPRESSION,
 } from '../src/compiler/build-payload.mjs';
 
@@ -51,10 +53,14 @@ test('Read-only SQLite telemetry reader executes safely without throwing', () =>
 
 test('Bundle compiler produces valid zero-syntax-error CDP eval expressions', () => {
   const cfg = readConfig();
-  const { expression, codeHash } = buildInjectPayload(cfg, { contextPct: 45 });
+  assert.equal(cfg.lightWarmBackground, true);
+  const { expression, codeHash, assetHash } = buildInjectPayload(cfg, { contextPct: 45 });
   assert.ok(codeHash.length === 16);
+  assert.ok(assetHash.length === 16);
   assert.ok(expression.includes('__agCny27VoxelFactory'));
   new Function(expression);
+  new Function(buildConfigSyncExpression(cfg, codeHash));
+  new Function(LAUNCH_FIREWORK_EXPRESSION);
   new Function(buildTelemetryPushExpression({ conversationId: 'test', contextPct: 68, cacheHitPct: 92 }));
   new Function(TEARDOWN_EXPRESSION);
 });
@@ -99,11 +105,12 @@ test('The paintings, street, walking cycles and garland are embedded offline', (
 });
 
 test('Only configuration and assets invalidate the live skin, not telemetry', () => {
-  const first = buildInjectPayload({ sparksEnabled: true }, { contextPct: 10 });
-  const update = buildInjectPayload({ sparksEnabled: true }, { contextPct: 60 });
-  const quiet = buildInjectPayload({ sparksEnabled: false }, { contextPct: 60 });
+  const first = buildInjectPayload({ sparksEnabled: true, lightWarmBackground: true }, { contextPct: 10 });
+  const update = buildInjectPayload({ sparksEnabled: true, lightWarmBackground: true }, { contextPct: 60 });
+  const quiet = buildInjectPayload({ sparksEnabled: false, lightWarmBackground: false }, { contextPct: 60 });
   assert.equal(first.codeHash, update.codeHash);
   assert.notEqual(first.codeHash, quiet.codeHash);
+  assert.equal(first.assetHash, quiet.assetHash);
 });
 
 test('The skin never reserves a banner or changes the host box size', () => {
@@ -119,9 +126,11 @@ test('The skin never reserves a banner or changes the host box size', () => {
 test('Security & hygiene gates: zero innerHTML, zero :has(), 100% ASCII CSS', () => {
   const css = fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', 'composer-skin.css'), 'utf8');
   const runtime = fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', 'lantern-composer.js'), 'utf8');
+  const panelJs = fs.readFileSync(path.join(ROOT_DIR, 'sidecars', 'daemon', 'panel.js'), 'utf8');
   assert.equal(/:has\s*\(/.test(css), false, 'CSS must not use :has()');
   assert.equal(/[^\x00-\x7F]/.test(css), false, 'CSS must be 100% ASCII');
   assert.equal(/innerHTML/.test(runtime), false, 'Runtime must not use innerHTML');
+  assert.equal(/innerHTML/.test(panelJs), false, 'Panel UI must not use innerHTML');
 });
 
 console.log(`\nAll ${passed} tests passed!`);

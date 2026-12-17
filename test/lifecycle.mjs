@@ -6,21 +6,27 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
+  DEFAULT_CONFIG,
   isExpectedDaemonProcess,
   isLanternDaemonCommandLine,
   isPluginEnabledInHostConfig,
+  readConfig,
   readLockInfo,
   removeLockIfOwner,
+  resetConfig,
   resolveDataDir,
+  writeConfig,
   writeLockInfo,
 } from '../src/cdp/port.mjs';
 import { isEligibleAntigravityPage, isLoopbackDebuggerUrl } from '../src/cdp/transport.mjs';
 import {
+  buildConfigSyncExpression,
   buildHeartbeatExpression,
   buildInjectPayload,
   TEARDOWN_EXPRESSION,
 } from '../src/compiler/build-payload.mjs';
 import { syncPluginFiles } from '../src/install-plugin.mjs';
+import { createFallbackHttpServer, startPanelServer } from '../sidecars/daemon/panel-server.mjs';
 
 test('TEARDOWN_EXPRESSION cancels deferred DOMContentLoaded mount (no resurrection)', () => {
   const listeners = new Map();
@@ -231,6 +237,10 @@ test('syncPluginFiles copies lean plugin + sidecar bundle without dev/art files'
   assert.equal(fs.existsSync(path.join(target, 'assets', 'logo.svg')), true);
   assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'sidecar.json')), true);
   assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'main.mjs')), true);
+  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel-server.mjs')), true);
+  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel.html')), true);
+  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel.css')), true);
+  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel.js')), true);
   assert.equal(fs.existsSync(path.join(target, 'src', 'runtime', 'lantern-composer.js')), true);
   assert.equal(fs.existsSync(path.join(target, 'install.sh')), true);
   assert.equal(fs.existsSync(path.join(target, 'art')), false);
@@ -365,4 +375,525 @@ test('Theme detection ignores transparent body (browser pane punch-through) and 
   assert.equal(attrs.get('data-ag-cny27-theme'), 'light');
 
   sandbox.__agCny27Voxel.destroy();
+});
+
+test('Warm light-mode background follows theme, skips punch-through & colored panels, detects HSL tokens, and hot-toggles cleanly', () => {
+  let pollFn = null;
+  let now = 1000;
+  const htmlAttrs = new Map();
+  const htmlClasses = new Set();
+  const styleMap = new Map();
+
+  let docRef = null;
+  const makeNode = (init = {}) => {
+    const nodeAttrs = new Map();
+    const children = [];
+    return {
+      isConnected: true,
+      get ownerDocument() { return docRef; },
+      get firstElementChild() { return children[0] ?? null; },
+      className: '',
+      dataset: {},
+      parentElement: null,
+      style: { setProperty() {}, getPropertyValue: () => '' },
+      classList: { contains: (c) => (init.classes ? init.classes.has(c) : false) },
+      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
+      removeAttribute(k) { nodeAttrs.delete(k); },
+      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
+      hasAttribute(k) { return nodeAttrs.has(k); },
+      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 600, bottom: 120, width: 600, height: 120 }),
+      clientWidth: 600,
+      clientHeight: 120,
+      getContext: () => null,
+      appendChild(child) { child.parentElement = this; children.push(child); return child; },
+      remove() {},
+      contains: () => false,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      ...init,
+    };
+  };
+
+  const html = makeNode({
+    classes: htmlClasses,
+    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
+    removeAttribute(k) { htmlAttrs.delete(k); },
+    hasAttribute(k) { return htmlAttrs.has(k); },
+    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
+  });
+  const body = makeNode({ parentElement: html });
+  const sidebar = makeNode({ parentElement: body });
+  const blueBanner = makeNode({ parentElement: body });
+  const chatPane = makeNode({ parentElement: body });
+  const shell = makeNode({ parentElement: chatPane });
+  const card = makeNode({ parentElement: shell, closest: (sel) => (sel === '.surface-composer' ? shell : null) });
+
+  let rootBgVar = '#ffffff';
+  styleMap.set(html, {
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    colorScheme: 'normal',
+    color: 'rgb(35, 35, 35)',
+    getPropertyValue: (name) => (name === '--background' ? rootBgVar : ''),
+  });
+  // Transparent body simulates Electron browser pane punch-through.
+  styleMap.set(body, {
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    backgroundImage: 'none',
+    colorScheme: 'normal',
+    color: 'rgb(35, 35, 35)',
+    getPropertyValue: () => '',
+  });
+  styleMap.set(sidebar, { backgroundColor: 'rgb(245, 246, 248)' });
+  styleMap.set(blueBanner, { backgroundColor: 'rgb(224, 242, 254)' });
+  styleMap.set(chatPane, { backgroundColor: 'rgb(255, 255, 255)' });
+  styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)' });
+  styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(255, 255, 255)' });
+
+  const sandbox = {
+    performance: { now: () => now },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
+    Image: class { addEventListener() {} },
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    getComputedStyle: (node) => {
+      const base = styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'static', colorScheme: 'normal', color: '', getPropertyValue: () => '' };
+      // Simulate CSS override effect when warm-bg is active, proving withWarmSuspended prevents self-lock!
+      if (htmlAttrs.get('data-ag-cny27-theme') === 'light' && htmlAttrs.has('data-ag-cny27-warm-bg')) {
+        if (node.getAttribute?.('data-ag-cny27-warm-surface') === 'main') {
+          return { ...base, backgroundColor: 'rgb(251, 244, 230)' };
+        }
+        if (node.getAttribute?.('data-ag-cny27-warm-surface') === 'chrome') {
+          return { ...base, backgroundColor: 'rgb(244, 234, 215)' };
+        }
+      }
+      return base;
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setInterval(fn) { pollFn = fn; return 1; },
+    clearInterval() {},
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    document: {
+      readyState: 'complete',
+      hidden: false,
+      location: { pathname: '/' },
+      documentElement: html,
+      head: makeNode(),
+      body,
+      createElement: () => makeNode(),
+      getElementById: () => null,
+      elementFromPoint: () => null,
+      elementsFromPoint: () => [],
+      querySelectorAll: (sel) => {
+        if (sel.includes('surface-composer-card')) return [card];
+        if (sel.includes('aside')) return [sidebar, blueBanner];
+        return [];
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  };
+  docRef = sandbox.document;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  const { expression, codeHash } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
+  const res = vm.runInContext(expression, ctx);
+  assert.equal(res.mounted, true);
+  assert.equal(htmlAttrs.get('data-ag-cny27-theme'), 'light');
+  assert.equal(htmlAttrs.get('data-ag-cny27-warm-bg'), 'color');
+  assert.equal(chatPane.getAttribute('data-ag-cny27-warm-surface'), 'main');
+  assert.equal(sidebar.getAttribute('data-ag-cny27-warm-surface'), 'chrome');
+  assert.equal(body.getAttribute('data-ag-cny27-warm-surface'), null, 'Transparent punch-through body must stay untagged');
+  assert.equal(blueBanner.getAttribute('data-ag-cny27-warm-surface'), null, 'Colored info banner must not be recolored');
+
+  // Hot-sync config OFF without remounting -> warm attributes disappear cleanly.
+  const syncOff = vm.runInContext(buildConfigSyncExpression({ lightWarmBackground: false }, codeHash), ctx);
+  assert.equal(syncOff.ok, true);
+  assert.equal(htmlAttrs.has('data-ag-cny27-warm-bg'), false);
+  assert.equal(chatPane.getAttribute('data-ag-cny27-warm-surface'), null);
+  assert.equal(sidebar.getAttribute('data-ag-cny27-warm-surface'), null);
+
+  // Switch host --background to raw Tailwind HSL triplet and re-enable -> picks "hsl" mode.
+  rootBgVar = '0 0% 100%';
+  const syncOn = vm.runInContext(buildConfigSyncExpression({ lightWarmBackground: true }, codeHash), ctx);
+  assert.equal(syncOn.ok, true);
+  assert.equal(htmlAttrs.get('data-ag-cny27-warm-bg'), 'hsl');
+  assert.equal(chatPane.getAttribute('data-ag-cny27-warm-surface'), 'main');
+
+  // Host switches to dark mode purely via chatPane background (no .dark class) -> must NOT self-lock!
+  styleMap.set(chatPane, { backgroundColor: 'rgb(28, 29, 32)' });
+  now += 2500;
+  pollFn();
+  assert.equal(htmlAttrs.get('data-ag-cny27-theme'), 'dark');
+  assert.equal(htmlAttrs.has('data-ag-cny27-warm-bg'), false);
+  assert.equal(chatPane.getAttribute('data-ag-cny27-warm-surface'), null);
+
+  // Back to light -> warm-bg automatically resumes.
+  styleMap.set(chatPane, { backgroundColor: 'rgb(255, 255, 255)' });
+  now += 2500;
+  pollFn();
+  assert.equal(htmlAttrs.get('data-ag-cny27-theme'), 'light');
+  assert.equal(htmlAttrs.get('data-ag-cny27-warm-bg'), 'hsl');
+
+  // Re-running buildInjectPayload with different config reuses existing instance via assetHash.
+  const second = buildInjectPayload({ enabled: true, lightWarmBackground: false });
+  const reused = vm.runInContext(second.expression, ctx);
+  assert.equal(reused.reused, true);
+  assert.equal(htmlAttrs.has('data-ag-cny27-warm-bg'), false);
+
+  sandbox.__agCny27Voxel.destroy();
+  assert.equal(htmlAttrs.has('data-ag-cny27-theme'), false);
+  assert.equal(htmlAttrs.has('data-ag-cny27-warm-bg'), false);
+  assert.equal(htmlAttrs.has('data-ag-cny27-warm-surfaces'), false);
+});
+
+test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-themed #fafafa sticky sidebar headers', () => {
+  const htmlAttrs = new Map();
+  const styleMap = new Map();
+  const headChildren = [];
+
+  let docRef = null;
+  const makeNode = (init = {}) => {
+    const nodeAttrs = new Map();
+    const children = [];
+    const node = {
+      isConnected: true,
+      get ownerDocument() { return docRef; },
+      get firstElementChild() { return children[0] ?? null; },
+      tagName: 'DIV',
+      id: '',
+      className: '',
+      dataset: {},
+      textContent: '',
+      parentElement: null,
+      children,
+      style: { length: 0, setProperty() {}, getPropertyValue: () => '' },
+      classList: { contains: () => false },
+      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
+      removeAttribute(k) { nodeAttrs.delete(k); },
+      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
+      hasAttribute(k) { return nodeAttrs.has(k); },
+      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
+      matches: () => false,
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 48, width: 260, height: 48 }),
+      clientWidth: 260,
+      clientHeight: 48,
+      getContext: () => null,
+      appendChild(child) { child.parentElement = this; children.push(child); return child; },
+      remove() {
+        const idx = headChildren.indexOf(this);
+        if (idx >= 0) headChildren.splice(idx, 1);
+        this.isConnected = false;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      ...init,
+    };
+    return node;
+  };
+
+  const html = makeNode({
+    tagName: 'HTML',
+    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
+    removeAttribute(k) { htmlAttrs.delete(k); },
+    hasAttribute(k) { return htmlAttrs.has(k); },
+    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
+  });
+  htmlAttrs.set('data-theme', 'light');
+  const head = makeNode({
+    tagName: 'HEAD',
+    appendChild(child) { child.parentElement = this; headChildren.push(child); return child; },
+  });
+  const body = makeNode({ tagName: 'BODY', parentElement: html });
+  // Sidebar div already warmed to #f4ead7 by Layer 1 (NOT an <aside> tag).
+  const sidebarDiv = makeNode({
+    tagName: 'DIV',
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 800, width: 260, height: 800 }),
+  });
+  const scrollWrap = makeNode({ tagName: 'DIV' });
+  // Hardcoded #fafafa sticky header ("Projects / Antigravity Lantern Fair")
+  const stickyProjects = makeNode({ tagName: 'DIV' });
+  const projectBtn = makeNode({ tagName: 'BUTTON' });
+  const actionPillBtn = makeNode({
+    tagName: 'BUTTON',
+    getBoundingClientRect: () => ({ left: 16, top: 200, right: 116, bottom: 232, width: 100, height: 32 }),
+  });
+  const selectedConv = makeNode({ tagName: 'DIV' });
+  const mainPane = makeNode({
+    tagName: 'DIV',
+    getBoundingClientRect: () => ({ left: 260, top: 0, right: 1200, bottom: 800, width: 940, height: 800 }),
+  });
+  const alreadyWarmCard = makeNode({
+    tagName: 'DIV',
+    getBoundingClientRect: () => ({ left: 300, top: 80, right: 800, bottom: 200, width: 500, height: 120 }),
+  });
+  const shell = makeNode({ tagName: 'DIV' });
+  const card = makeNode({ tagName: 'DIV', closest: (sel) => (sel === '.surface-composer' ? shell : null) });
+
+  body.appendChild(sidebarDiv);
+  sidebarDiv.appendChild(scrollWrap);
+  scrollWrap.appendChild(stickyProjects);
+  scrollWrap.appendChild(projectBtn);
+  scrollWrap.appendChild(actionPillBtn);
+  scrollWrap.appendChild(selectedConv);
+  body.appendChild(mainPane);
+  mainPane.appendChild(alreadyWarmCard);
+  mainPane.appendChild(shell);
+  shell.appendChild(card);
+
+  const rootVars = {
+    '--background': '#ffffff',
+    '--ag-sidebar-header-bg': '#fafafa',
+    '--ag-surface-sticky': '#f8f9fa',
+    '--ag-accent-blue': '#3b82f6',
+  };
+  const fakeStyleSheet = {
+    ownerNode: { id: 'host-app-css' },
+    cssRules: [
+      {
+        // Simulates Tailwind v4 @layer theme wrapping :root
+        cssRules: [
+          {
+            selectorText: ':root, :host',
+            style: Object.assign(['--background', '--ag-sidebar-header-bg', '--ag-surface-sticky', '--ag-accent-blue'], {}),
+          },
+        ],
+      },
+    ],
+  };
+
+  styleMap.set(html, {
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    getPropertyValue: (name) => rootVars[name] || '',
+  });
+  styleMap.set(body, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', getPropertyValue: () => '' });
+  styleMap.set(sidebarDiv, { backgroundColor: 'rgb(244, 234, 215)', position: 'relative' });
+  styleMap.set(scrollWrap, { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'relative' });
+  styleMap.set(stickyProjects, { backgroundColor: 'rgb(250, 250, 250)', position: 'sticky' });
+  styleMap.set(projectBtn, { backgroundColor: 'rgb(250, 250, 250)', position: 'static', borderRadius: '0px', boxShadow: 'none', borderTopWidth: '0px' });
+  styleMap.set(actionPillBtn, { backgroundColor: 'rgb(255, 255, 255)', position: 'static', borderRadius: '8px', boxShadow: '0 1px 2px rgba(0,0,0,0.1)', borderTopWidth: '1px' });
+  styleMap.set(selectedConv, { backgroundColor: 'rgba(0, 0, 0, 0.06)', position: 'static' });
+  styleMap.set(mainPane, { backgroundColor: 'rgb(251, 244, 230)', position: 'relative' });
+  styleMap.set(alreadyWarmCard, { backgroundColor: 'rgb(255, 250, 240)', position: 'relative' });
+  styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)' });
+  styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(255, 255, 255)' });
+
+  function createTreeWalker(rootNode, _whatToShow, filter) {
+    const queue = [];
+    const visit = (n) => {
+      for (const ch of n.children || []) {
+        const verdict = filter.acceptNode(ch);
+        if (verdict === 2) continue;
+        if (verdict === 1) queue.push(ch);
+        visit(ch);
+      }
+    };
+    visit(rootNode);
+    let idx = 0;
+    return { nextNode: () => (idx < queue.length ? queue[idx++] : null) };
+  }
+
+  const sandbox = {
+    performance: { now: () => 1000 },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
+    Image: class { addEventListener() {} },
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    getComputedStyle: (node) => styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'static', getPropertyValue: () => '' },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    document: {
+      readyState: 'complete',
+      hidden: false,
+      location: { pathname: '/' },
+      documentElement: html,
+      head,
+      body,
+      styleSheets: [fakeStyleSheet],
+      createTreeWalker,
+      createElement: (tag) => makeNode({ tagName: String(tag || 'DIV').toUpperCase() }),
+      getElementById: (id) => headChildren.find((n) => n.id === id) || null,
+      elementFromPoint: () => null,
+      elementsFromPoint: () => [],
+      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  };
+  docRef = sandbox.document;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  const { expression } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
+  const res = vm.runInContext(expression, ctx);
+  assert.equal(res.mounted, true);
+
+  // Layer 1 dynamic CSS token style discovered @layer theme custom neutral vars, skipped blue accent
+  const tokenStyleNode = headChildren.find((n) => n.id === 'ag-cny27-warm-tokens');
+  assert.ok(tokenStyleNode, 'Expected dynamic warm token style element');
+  assert.match(tokenStyleNode.textContent, /--ag-sidebar-header-bg:#f4ead7 !important/);
+  assert.match(tokenStyleNode.textContent, /--ag-surface-sticky:#fbf4e6 !important/);
+  assert.doesNotMatch(tokenStyleNode.textContent, /--ag-accent-blue/);
+
+  // Layer 2 gap-filler caught #fafafa sticky header & flat sidebar button, preserved pill button, selected row & already-warm card
+  assert.equal(htmlAttrs.get('data-ag-cny27-warm-surfaces'), '1');
+  assert.equal(stickyProjects.getAttribute('data-ag-cny27-warm-surface'), 'chrome');
+  assert.equal(projectBtn.getAttribute('data-ag-cny27-warm-surface'), 'chrome');
+  assert.equal(actionPillBtn.getAttribute('data-ag-cny27-warm-surface'), null, 'Rounded bordered pill button must stay native');
+  assert.equal(selectedConv.getAttribute('data-ag-cny27-warm-surface'), null, 'Translucent selected pill must stay native');
+  assert.equal(alreadyWarmCard.getAttribute('data-ag-cny27-warm-surface'), null, 'Layer-1 already-warmed card must not be re-tagged');
+
+  // Clean destroy removes dynamic token style and all surface tags
+  sandbox.__agCny27Voxel.destroy();
+  assert.equal(headChildren.some((n) => n.id === 'ag-cny27-warm-tokens'), false);
+  assert.equal(htmlAttrs.has('data-ag-cny27-warm-surfaces'), false);
+  assert.equal(stickyProjects.getAttribute('data-ag-cny27-warm-surface'), null);
+});
+
+test('Sidecar settings panel server persists config, wakes daemon, triggers firework, and enforces loopback origin security', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-panel-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cfgPath = path.join(dir, 'config.json');
+
+  // Direct writeConfig / resetConfig round-trip
+  const savedDirect = writeConfig({ lightWarmBackground: false, unknownField: 123, targetFps: 999 }, cfgPath);
+  assert.equal(savedDirect.lightWarmBackground, false);
+  assert.equal(savedDirect.targetFps, 120);
+  assert.equal(Object.hasOwn(savedDirect, 'unknownField'), false);
+  assert.equal(readConfig(cfgPath).lightWarmBackground, false);
+  const resetDirect = resetConfig(cfgPath);
+  assert.deepEqual(resetDirect, { ...DEFAULT_CONFIG });
+
+  let wakeCalls = 0;
+  let fireworkCalls = 0;
+  const server = createFallbackHttpServer({
+    configPath: cfgPath,
+    getLiveStatus: () => ({ running: true, attachedWindows: 2, cdpPort: 9222 }),
+    onConfigChanged: () => { wakeCalls += 1; },
+    onTriggerFirework: async () => { fireworkCalls += 1; return { ok: true, windows: 2 }; },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(() => resolve())));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  // Static HTML/CSS/JS/logo routes
+  const htmlRes = await fetch(`${base}/`);
+  assert.equal(htmlRes.status, 200);
+  const htmlText = await htmlRes.text();
+  assert.ok(htmlText.includes('白天暖色背景'));
+  assert.equal((await fetch(`${base}/panel.css`)).status, 200);
+  assert.equal((await fetch(`${base}/panel.js`)).status, 200);
+  assert.equal((await fetch(`${base}/logo.svg`)).status, 200);
+
+  // GET /api/state
+  const stateRes = await fetch(`${base}/api/state`);
+  assert.equal(stateRes.status, 200);
+  const stateJson = await stateRes.json();
+  assert.equal(stateJson.config.lightWarmBackground, true);
+  assert.equal(stateJson.status.attachedWindows, 2);
+
+  // POST /api/config updates config atomically and wakes daemon
+  const patchRes = await fetch(`${base}/api/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base },
+    body: JSON.stringify({ lightWarmBackground: false, sparksEnabled: false, targetFps: 45 }),
+  });
+  assert.equal(patchRes.status, 200);
+  const patchJson = await patchRes.json();
+  assert.equal(patchJson.config.lightWarmBackground, false);
+  assert.equal(patchJson.config.sparksEnabled, false);
+  assert.equal(patchJson.config.targetFps, 45);
+  assert.equal(wakeCalls, 1);
+  assert.equal(readConfig(cfgPath).lightWarmBackground, false);
+
+  // POST /api/firework
+  const fwRes = await fetch(`${base}/api/firework`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'plugin://antigravity-lantern-fair--daemon' },
+    body: '{}',
+  });
+  assert.equal(fwRes.status, 200);
+  assert.deepEqual(await fwRes.json(), { ok: true, windows: 2 });
+  assert.equal(fireworkCalls, 1);
+
+  // POST /api/reset restores default true
+  const resetRes = await fetch(`${base}/api/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base },
+    body: '{}',
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal((await resetRes.json()).config.lightWarmBackground, true);
+  assert.equal(wakeCalls, 2);
+
+  // Rejects foreign Origin and invalid JSON
+  const evilOrigin = await fetch(`${base}/api/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(evilOrigin.status, 403);
+  const badJson = await fetch(`${base}/api/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base },
+    body: '{bad',
+  });
+  assert.equal(badJson.status, 400);
+
+  // Verify official SidecarApp registration path via mock SDK
+  const routes = [];
+  let ran = false;
+  class MockResponse {
+    constructor(body, opts = {}) { this.body = body; this.opts = opts; }
+  }
+  class MockSidecarApp {
+    page(route, handler) { routes.push(['PAGE', route, handler]); }
+    api(route, handler, method) { routes.push([method, route, handler]); }
+    run() { ran = true; }
+  }
+  const sdkPanel = await startPanelServer({
+    port: 49999,
+    useSdk: true,
+    configPath: cfgPath,
+    loadSdk: async () => ({ SidecarApp: MockSidecarApp, Response: MockResponse }),
+  });
+  assert.equal(sdkPanel.mode, 'sidecar_sdk');
+  assert.equal(ran, true);
+  assert.ok(routes.some(([m, r]) => m === 'PAGE' && r === '/'));
+  assert.ok(routes.some(([m, r]) => m === 'GET' && r === '/api/state'));
+  assert.ok(routes.some(([m, r]) => m === 'POST' && r === '/api/config'));
+  assert.ok(routes.some(([m, r]) => m === 'POST' && r === '/api/reset'));
+  assert.ok(routes.some(([m, r]) => m === 'POST' && r === '/api/firework'));
 });

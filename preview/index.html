@@ -19,6 +19,7 @@
       color-scheme: dark;
     }
     html[data-theme="light"] {
+      --background: #f5f6f8;
       --paper: #f3ede2;
       --haze: #fff7e6;
       --ink: #3a2118;
@@ -37,6 +38,9 @@
       background:radial-gradient(ellipse at 57% 46%, var(--haze), var(--paper) 66%);
       color:var(--ink);
       font:14px/1.5 -apple-system, "PingFang SC", sans-serif;
+    }
+    html[data-theme="light"] body {
+      background: var(--background);
     }
     main { width:min(768px,calc(100% - 48px)); min-width:0; padding:32px 0; }
     header, footer, h1, nav, .row, .actions, label, button { display:flex; align-items:center; gap:12px; }
@@ -229,6 +233,7 @@
       <div class="actions">
         <button id="b-fw"><svg viewBox="0 0 24 24"><path d="M12 2v6m7-3-4 4m7 3h-6m3 7-4-4M5 19l4-4m-7-3h6M5 5l4 4m3 5v8"/></svg>打铁花</button>
         <button id="b-think" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg><span>模拟思考</span></button>
+        <button id="b-warm" aria-pressed="true" title="切换白天模式柔和宣纸暖色背景"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>暖纸背景</span></button>
       </div>
       <div class="actions">
         <label>上下文 <input id="s-ctx" type="range" min="0" max="100" value="42"><output id="v-ctx" for="s-ctx">42%</output></label>
@@ -252,7 +257,12 @@
       send.querySelector('.arrow').toggleAttribute('hidden', !filled);
     };
     const cssText = await fetch('/src/runtime/composer-skin.css').then(r => r.text());
-    const ctl = window.__agCny27Voxel = window.__agCny27VoxelFactory({cssText, initialContextPct:42});
+    let warmBg = true;
+    const ctl = window.__agCny27Voxel = window.__agCny27VoxelFactory({
+      cssText,
+      initialContextPct: 42,
+      config: { lightWarmBackground: warmBg },
+    });
     function think(on) {
       get('b-think').setAttribute('aria-pressed', on);
       get('b-think').querySelector('span').textContent = on ? '模拟完成' : '模拟思考';
@@ -275,6 +285,11 @@
     get('b-theme').onclick = () => {
       const html = document.documentElement;
       html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+    };
+    get('b-warm').onclick = () => {
+      warmBg = !warmBg;
+      get('b-warm').setAttribute('aria-pressed', String(warmBg));
+      ctl.syncConfig({ lightWarmBackground: warmBg });
     };
     get('b-fw').onclick = () => ctl.launchFirework();
     get('b-think').onclick = () => {

@@ -30,9 +30,11 @@ import {
 import { CdpSession, listEligiblePages } from './cdp/transport.mjs';
 import { readActiveTelemetry, isSqliteAvailable } from './telemetry/context-reader.mjs';
 import {
+  buildConfigSyncExpression,
   buildHeartbeatExpression,
   buildInjectPayload,
   buildTelemetryPushExpression,
+  LAUNCH_FIREWORK_EXPRESSION,
   READ_ACTIVE_CONV_EXPRESSION,
   TEARDOWN_EXPRESSION,
 } from './compiler/build-payload.mjs';
@@ -69,6 +71,7 @@ export async function getStatus() {
     eligibleWindows: pages.length,
     daemonPid: alive ? pid : null,
     daemonRunning: alive,
+    webUiPort: alive ? lock?.webUiPort ?? null : null,
     sqliteReadOnlyAvailable: isSqliteAvailable(),
     latestTelemetry: {
       conversationId: telemetry.conversationId ? `${telemetry.conversationId.slice(0, 8)}...` : '',
@@ -128,48 +131,17 @@ export async function runOnce() {
   return { ok: injected > 0, injected };
 }
 
-export async function runWatchDaemon({ managedBySidecar = false, replaceExisting = managedBySidecar } = {}) {
+export function startWatchDaemon({
+  managedBySidecar = false,
+  replaceExisting = managedBySidecar,
+  webUiPort = null,
+  onShutdown = null,
+} = {}) {
   const ownerToken = crypto.randomBytes(12).toString('hex');
-
-  // Check existing lock files (new DATA_DIR lock + legacy ROOT_DIR lock).
-  for (const lockPath of [PID_FILE, LEGACY_PID_FILE]) {
-    const existing = readLockInfo(lockPath);
-    if (!existing || existing.pid === process.pid) continue;
-    if (isExpectedDaemonProcess(existing.pid, lockPath)) {
-      if (!replaceExisting) {
-        log(`Daemon already running (PID ${existing.pid}).`);
-        return;
-      }
-      try {
-        process.kill(existing.pid, 'SIGTERM');
-        await waitForProcessExit(existing.pid, 3500);
-      } catch {}
-    }
-    if (lockPath === LEGACY_PID_FILE && !isPidAlive(existing.pid)) {
-      try { fs.unlinkSync(lockPath); } catch {}
-    }
-  }
-
-  let currentPort = readCdpPort();
-  const writeOwnLock = () => {
-    writeLockInfo(PID_FILE, {
-      pid: process.pid,
-      token: ownerToken,
-      startedAt: Date.now(),
-      cdpPort: currentPort,
-      rootDir: ROOT_DIR,
-    });
-  };
-  writeOwnLock();
-
-  const isCurrentOwner = () => {
-    const cur = readLockInfo(PID_FILE);
-    return !cur || !cur.token || cur.token === ownerToken;
-  };
-
-  const sessions = new Map(); // targetId -> { session, scriptId, lastHash, lastPushKey, lastLeaseAt }
+  const sessions = new Map(); // targetId -> { session, scriptId, lastAssetHash, lastHash, lastPushKey, lastLeaseAt }
   let stopping = false;
   let sleepResolve = null;
+  let currentPort = readCdpPort();
 
   const wakeSleep = () => {
     if (sleepResolve) {
@@ -201,7 +173,10 @@ export async function runWatchDaemon({ managedBySidecar = false, replaceExisting
 
     // Bounded overall shutdown deadline so signal exit never hangs on a frozen tab.
     await Promise.race([
-      Promise.allSettled(perSession),
+      Promise.allSettled([
+        ...perSession,
+        Promise.resolve().then(() => onShutdown?.()).catch(() => {}),
+      ]),
       new Promise((r) => setTimeout(r, 2500)),
     ]);
 
@@ -209,143 +184,232 @@ export async function runWatchDaemon({ managedBySidecar = false, replaceExisting
     process.exit(exitCode);
   };
 
-  const handleSignal = () => {
-    const disabled = !isPluginEnabledInHostConfig({ rootDir: ROOT_DIR });
-    void cleanup({ teardownPages: disabled });
-  };
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
-    try { process.on(sig, handleSignal); } catch {}
-  }
-  let stdinIsPipe = false;
-  if (managedBySidecar && !process.stdin.isTTY) {
-    try {
-      const st = fs.fstatSync(0);
-      stdinIsPipe = st.isFIFO() || st.isSocket();
-    } catch {}
-  }
-  if (stdinIsPipe) {
-    process.stdin.resume();
-    process.stdin.once('end', handleSignal);
-    process.stdin.once('close', handleSignal);
-  }
-
-  log(`Watch daemon started (PID ${process.pid}, mode=${managedBySidecar ? 'sidecar' : 'cli'}). Polling Antigravity CDP & read-only context telemetry...`);
-
-  while (!stopping) {
-    if (!isCurrentOwner()) {
-      log('Another daemon instance claimed ownership; exiting cleanly without tearing down active windows.');
-      await cleanup({ teardownPages: false, exitCode: 0 });
-      return;
-    }
-
-    if (!isPluginEnabledInHostConfig({ rootDir: ROOT_DIR })) {
-      log('Plugin disabled or uninstalled in Antigravity host config; tearing down open windows and exiting.');
-      await cleanup({ teardownPages: true, exitCode: 0 });
-      return;
-    }
-
-    const cfg = readConfig();
-    const pollMs = cfg.pollIntervalMs || 2000;
-    const leaseMs = Math.max(30000, pollMs * 15);
-    const leaseRenewInterval = Math.max(6000, Math.floor(leaseMs / 3));
-    const port = readCdpPort();
-    if (port && port !== currentPort) {
-      currentPort = port;
-      writeOwnLock();
-    }
-
-    if (port) {
+  const triggerFirework = async () => {
+    let triggered = 0;
+    const tasks = [...sessions.values()].map(async (entry) => {
+      if (entry.session.closed) return;
       try {
-        const pages = await listEligiblePages(port);
-        const liveIds = new Set(pages.map((p) => p.id));
+        const res = await entry.session.evaluate(LAUNCH_FIREWORK_EXPRESSION, 2000);
+        if (res?.ok) triggered += 1;
+      } catch {}
+    });
+    await Promise.allSettled(tasks);
+    return { ok: triggered > 0, windows: triggered };
+  };
 
-        // Close stale sessions
-        for (const [id, entry] of sessions.entries()) {
-          if (!liveIds.has(id) || entry.session.closed) {
-            entry.session.close();
-            sessions.delete(id);
-          }
+  const getLiveStatus = () => ({
+    running: !stopping,
+    pid: process.pid,
+    cdpPort: currentPort,
+    attachedWindows: sessions.size,
+    webUiPort: Number.isInteger(Number(webUiPort)) && Number(webUiPort) > 0 ? Number(webUiPort) : null,
+  });
+
+  const done = (async () => {
+    // Check existing lock files (new DATA_DIR lock + legacy ROOT_DIR lock).
+    for (const lockPath of [PID_FILE, LEGACY_PID_FILE]) {
+      const existing = readLockInfo(lockPath);
+      if (!existing || existing.pid === process.pid) continue;
+      if (isExpectedDaemonProcess(existing.pid, lockPath)) {
+        if (!replaceExisting) {
+          log(`Daemon already running (PID ${existing.pid}).`);
+          return;
         }
-
-        // This script is shared across windows and future navigations. Start
-        // empty and only push the data belonging to the active document.
-        const { expression, codeHash } = buildInjectPayload(cfg);
-        const heartbeatExpr = buildHeartbeatExpression(ownerToken, leaseMs);
-
-        for (const page of pages) {
-          if (stopping) break;
-          let entry = sessions.get(page.id);
-          if (!entry) {
-            try {
-              const session = await CdpSession.connect(page.webSocketDebuggerUrl);
-              entry = { session, scriptId: null, lastHash: '', lastPushKey: '', lastLeaseAt: 0 };
-              session.onClose = () => sessions.delete(page.id);
-              sessions.set(page.id, entry);
-              log(`Attached window: "${(page.title || 'Antigravity').slice(0, 48)}"`);
-            } catch {
-              continue;
-            }
-          }
-
-          try {
-            if (entry.lastHash !== codeHash) {
-              if (entry.scriptId) {
-                await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.scriptId }).catch(() => {});
-                entry.scriptId = null;
-              }
-              const added = await entry.session.send('Page.addScriptToEvaluateOnNewDocument', { source: expression }).catch(() => null);
-              entry.scriptId = added?.identifier || null;
-              await entry.session.evaluate(expression, 8000);
-              entry.lastHash = codeHash;
-              entry.lastPushKey = '';
-              entry.lastLeaseAt = 0;
-            }
-
-            // Renew page-side heartbeat lease independently of telemetry changes.
-            const now = Date.now();
-            if (now - entry.lastLeaseAt >= leaseRenewInterval) {
-              const hb = await entry.session.evaluate(heartbeatExpr, 2500);
-              if (hb && hb.unmounted) {
-                entry.lastHash = '';
-                continue;
-              }
-              if (hb?.ok) entry.lastLeaseAt = now;
-            }
-
-            // A page reload can keep the target ID but create a fresh controller.
-            const [documentStart, conversationId] = await entry.session.evaluate(
-              `[performance.timeOrigin, ${READ_ACTIVE_CONV_EXPRESSION}]`, 2500
-            );
-            const telemetry = readActiveTelemetry({ conversationId, allowLatest: false });
-            const pushKey = JSON.stringify([documentStart, telemetry]);
-            if (pushKey !== entry.lastPushKey) {
-              const res = await entry.session.evaluate(boundPush(telemetry), 3000);
-              if (res && res.unmounted) {
-                entry.lastHash = '';
-              } else if (res?.ok) {
-                entry.lastPushKey = pushKey;
-              }
-            }
-          } catch {
-            entry.session.close();
-            sessions.delete(page.id);
-          }
-        }
-      } catch {
-        // Antigravity may be restarting; retry smoothly next tick
+        try {
+          process.kill(existing.pid, 'SIGTERM');
+          await waitForProcessExit(existing.pid, 3500);
+        } catch {}
+      }
+      if (lockPath === LEGACY_PID_FILE && !isPidAlive(existing.pid)) {
+        try { fs.unlinkSync(lockPath); } catch {}
       }
     }
 
-    if (stopping) break;
-    await new Promise((resolve) => {
-      sleepResolve = resolve;
-      const timer = setTimeout(() => {
-        sleepResolve = null;
-        resolve();
-      }, pollMs);
-      timer.unref?.();
-    });
-  }
+    const writeOwnLock = () => {
+      writeLockInfo(PID_FILE, {
+        pid: process.pid,
+        token: ownerToken,
+        startedAt: Date.now(),
+        cdpPort: currentPort,
+        webUiPort: Number.isInteger(Number(webUiPort)) && Number(webUiPort) > 0 ? Number(webUiPort) : null,
+        rootDir: ROOT_DIR,
+      });
+    };
+    writeOwnLock();
+
+    const isCurrentOwner = () => {
+      const cur = readLockInfo(PID_FILE);
+      return !cur || !cur.token || cur.token === ownerToken;
+    };
+
+    const handleSignal = () => {
+      const disabled = !isPluginEnabledInHostConfig({ rootDir: ROOT_DIR });
+      void cleanup({ teardownPages: disabled });
+    };
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+      try { process.on(sig, handleSignal); } catch {}
+    }
+    let stdinIsPipe = false;
+    if (managedBySidecar && !process.stdin.isTTY) {
+      try {
+        const st = fs.fstatSync(0);
+        stdinIsPipe = st.isFIFO() || st.isSocket();
+      } catch {}
+    }
+    if (stdinIsPipe) {
+      process.stdin.resume();
+      process.stdin.once('end', handleSignal);
+      process.stdin.once('close', handleSignal);
+    }
+
+    log(`Watch daemon started (PID ${process.pid}, mode=${managedBySidecar ? 'sidecar' : 'cli'}${webUiPort ? `, uiPort=${webUiPort}` : ''}). Polling Antigravity CDP & read-only context telemetry...`);
+
+    while (!stopping) {
+      if (!isCurrentOwner()) {
+        log('Another daemon instance claimed ownership; exiting cleanly without tearing down active windows.');
+        await cleanup({ teardownPages: false, exitCode: 0 });
+        return;
+      }
+
+      if (!isPluginEnabledInHostConfig({ rootDir: ROOT_DIR })) {
+        log('Plugin disabled or uninstalled in Antigravity host config; tearing down open windows and exiting.');
+        await cleanup({ teardownPages: true, exitCode: 0 });
+        return;
+      }
+
+      const cfg = readConfig();
+      const pollMs = cfg.pollIntervalMs || 2000;
+      const leaseMs = Math.max(30000, pollMs * 15);
+      const leaseRenewInterval = Math.max(6000, Math.floor(leaseMs / 3));
+      const port = readCdpPort();
+      if (port && port !== currentPort) {
+        currentPort = port;
+        writeOwnLock();
+      }
+
+      if (port) {
+        try {
+          const pages = await listEligiblePages(port);
+          const liveIds = new Set(pages.map((p) => p.id));
+
+          // Close stale sessions
+          for (const [id, entry] of sessions.entries()) {
+            if (!liveIds.has(id) || entry.session.closed) {
+              entry.session.close();
+              sessions.delete(id);
+            }
+          }
+
+          // This script is shared across windows and future navigations. Start
+          // empty and only push the data belonging to the active document.
+          const { expression, codeHash, assetHash } = buildInjectPayload(cfg);
+          const configSyncExpr = buildConfigSyncExpression(cfg, codeHash);
+          const heartbeatExpr = buildHeartbeatExpression(ownerToken, leaseMs);
+
+          for (const page of pages) {
+            if (stopping) break;
+            let entry = sessions.get(page.id);
+            if (!entry) {
+              try {
+                const session = await CdpSession.connect(page.webSocketDebuggerUrl);
+                entry = { session, scriptId: null, lastAssetHash: '', lastHash: '', lastPushKey: '', lastLeaseAt: 0 };
+                session.onClose = () => sessions.delete(page.id);
+                sessions.set(page.id, entry);
+                log(`Attached window: "${(page.title || 'Antigravity').slice(0, 48)}"`);
+              } catch {
+                continue;
+              }
+            }
+
+            try {
+              if (entry.lastAssetHash !== assetHash) {
+                if (entry.scriptId) {
+                  await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.scriptId }).catch(() => {});
+                  entry.scriptId = null;
+                }
+                const added = await entry.session.send('Page.addScriptToEvaluateOnNewDocument', { source: expression }).catch(() => null);
+                entry.scriptId = added?.identifier || null;
+                await entry.session.evaluate(expression, 8000);
+                entry.lastAssetHash = assetHash;
+                entry.lastHash = codeHash;
+                entry.lastPushKey = '';
+                entry.lastLeaseAt = 0;
+              } else if (entry.lastHash !== codeHash) {
+                const synced = await entry.session.evaluate(configSyncExpr, 3000);
+                if (entry.scriptId) {
+                  await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.scriptId }).catch(() => {});
+                  entry.scriptId = null;
+                }
+                const added = await entry.session.send('Page.addScriptToEvaluateOnNewDocument', { source: expression }).catch(() => null);
+                entry.scriptId = added?.identifier || null;
+                if (synced && synced.unmounted) {
+                  await entry.session.evaluate(expression, 8000);
+                  entry.lastPushKey = '';
+                  entry.lastLeaseAt = 0;
+                }
+                entry.lastHash = codeHash;
+              }
+
+              // Renew page-side heartbeat lease independently of telemetry changes.
+              const now = Date.now();
+              if (now - entry.lastLeaseAt >= leaseRenewInterval) {
+                const hb = await entry.session.evaluate(heartbeatExpr, 2500);
+                if (hb && hb.unmounted) {
+                  entry.lastAssetHash = '';
+                  entry.lastHash = '';
+                  continue;
+                }
+                if (hb?.ok) entry.lastLeaseAt = now;
+              }
+
+              // A page reload can keep the target ID but create a fresh controller.
+              const [documentStart, conversationId] = await entry.session.evaluate(
+                `[performance.timeOrigin, ${READ_ACTIVE_CONV_EXPRESSION}]`, 2500
+              );
+              const telemetry = readActiveTelemetry({ conversationId, allowLatest: false });
+              const pushKey = JSON.stringify([documentStart, telemetry]);
+              if (pushKey !== entry.lastPushKey) {
+                const res = await entry.session.evaluate(boundPush(telemetry), 3000);
+                if (res && res.unmounted) {
+                  entry.lastAssetHash = '';
+                  entry.lastHash = '';
+                } else if (res?.ok) {
+                  entry.lastPushKey = pushKey;
+                }
+              }
+            } catch {
+              entry.session.close();
+              sessions.delete(page.id);
+            }
+          }
+        } catch {
+          // Antigravity may be restarting; retry smoothly next tick
+        }
+      }
+
+      if (stopping) break;
+      await new Promise((resolve) => {
+        sleepResolve = resolve;
+        const timer = setTimeout(() => {
+          sleepResolve = null;
+          resolve();
+        }, pollMs);
+        timer.unref?.();
+      });
+    }
+  })();
+
+  return {
+    wake: wakeSleep,
+    triggerFirework,
+    getLiveStatus,
+    stop: cleanup,
+    done,
+  };
+}
+
+export async function runWatchDaemon(options = {}) {
+  return startWatchDaemon(options).done;
 }
 
 function isMain() {

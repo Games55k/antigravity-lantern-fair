@@ -35,6 +35,10 @@ const SYNC_FILES = [
   path.join('docs', 'AGENT_INSTALL.md'),
   path.join('sidecars', 'daemon', 'sidecar.json'),
   path.join('sidecars', 'daemon', 'main.mjs'),
+  path.join('sidecars', 'daemon', 'panel-server.mjs'),
+  path.join('sidecars', 'daemon', 'panel.html'),
+  path.join('sidecars', 'daemon', 'panel.css'),
+  path.join('sidecars', 'daemon', 'panel.js'),
 ];
 
 const SYNC_DIRS = [
@@ -141,6 +145,7 @@ export async function installPlugin({ sourceDir = ROOT_DIR, targetDir = PLUGIN_D
     : `sh "${path.join(targetDir, 'install.sh')}" --uninstall`;
   console.log(`[lantern-fair] Ready! Plugin: ${targetDir}`);
   console.log(`[lantern-fair] Data & logs: ${DATA_DIR}`);
+  console.log('[lantern-fair] Settings panel: open "上元灯市" from the Antigravity side pane (+) menu.');
   console.log(`[lantern-fair] Uninstall anytime via Antigravity Plugins UI or: ${uninstallCmd}`);
   return { ok: true, targetDir, started: status.daemonRunning, status };
 }

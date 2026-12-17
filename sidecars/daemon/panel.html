@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>上元灯市 · 设置</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/panel.css">
+  <script defer src="/panel.js"></script>
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="brand">
+        <img class="logo" src="/logo.svg" alt="" width="34" height="34">
+        <div class="brand-copy">
+          <div class="title-row">
+            <h1>上元灯市</h1>
+            <span class="seal" aria-hidden="true">丁未</span>
+          </div>
+          <p class="subtitle">Antigravity 皮肤与暖纸背景控制面板</p>
+        </div>
+      </div>
+      <div class="status-pill" id="status-pill" data-tone="pending" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-text">连接中…</span>
+      </div>
+    </header>
+
+    <main class="stack">
+      <section class="card card-featured" aria-labelledby="heading-core">
+        <div class="card-head">
+          <h2 id="heading-core">核心开关</h2>
+        </div>
+
+        <div class="row">
+          <div class="row-copy">
+            <label class="row-title" for="sw-enabled">启用上元灯市皮肤</label>
+            <p class="row-desc">开启或暂停输入框微缩灯街与暖色主题，关闭后即时还原原生界面。</p>
+          </div>
+          <button type="button" class="switch" id="sw-enabled" data-key="enabled" role="switch" aria-checked="true">
+            <span class="switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="row row-warm" id="warm-row">
+          <div class="row-copy">
+            <label class="row-title" for="sw-warm-bg">白天暖色背景</label>
+            <p class="row-desc">白天模式下将整个窗口切换为柔和宣纸暖调，与输入框自然衔接；夜间模式与内置浏览器不受影响。</p>
+            <div class="swatch-strip" aria-label="柔和宣纸配色层级预览">
+              <span class="swatch"><i class="chip chip-chrome"></i>侧栏</span>
+              <span class="swatch"><i class="chip chip-main"></i>主区</span>
+              <span class="swatch"><i class="chip chip-card"></i>卡片</span>
+              <span class="swatch"><i class="chip chip-composer"></i>输入框</span>
+            </div>
+          </div>
+          <button type="button" class="switch" id="sw-warm-bg" data-key="lightWarmBackground" role="switch" aria-checked="true">
+            <span class="switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card" id="effects-card" aria-labelledby="heading-effects">
+        <div class="card-head">
+          <h2 id="heading-effects">灯市动效与指示</h2>
+        </div>
+
+        <div class="row">
+          <div class="row-copy">
+            <label class="row-title" for="sw-sparks">火星与天灯</label>
+            <p class="row-desc">飘散火星、孔明灯及鞭炮燃放时的红纸金星。</p>
+          </div>
+          <button type="button" class="switch" id="sw-sparks" data-key="sparksEnabled" role="switch" aria-checked="true">
+            <span class="switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="row">
+          <div class="row-copy">
+            <label class="row-title" for="sw-fireworks">打铁花与燃放</label>
+            <p class="row-desc">回复完成时绽放打铁花，上下文压缩时自下而上逐节燃放。</p>
+          </div>
+          <button type="button" class="switch" id="sw-fireworks" data-key="fireworksEnabled" role="switch" aria-checked="true">
+            <span class="switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="row">
+          <div class="row-copy">
+            <label class="row-title" for="sw-meter">檐角鞭炮上下文指示</label>
+            <p class="row-desc">茶楼檐角每消耗 5% 上下文接长一枚鞭炮，右侧空间不足时自动隐藏。</p>
+          </div>
+          <button type="button" class="switch" id="sw-meter" data-key="contextMeterEnabled" role="switch" aria-checked="true">
+            <span class="switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="row">
+          <div class="row-copy">
+            <label class="row-title" for="sw-cache">高缓存命中亮灯</label>
+            <p class="row-desc">缓存命中率达到 70% 以上时，灯市宫灯短暂提亮。</p>
+          </div>
+          <button type="button" class="switch" id="sw-cache" data-key="cacheGlowEnabled" role="switch" aria-checked="true">
+            <span class="switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card" id="perf-card" aria-labelledby="heading-perf">
+        <div class="card-head">
+          <h2 id="heading-perf">渲染帧率</h2>
+          <span class="meta-val" id="fps-label">30 FPS</span>
+        </div>
+        <div class="segmented" role="radiogroup" aria-label="动画帧率上限">
+          <button type="button" class="seg-btn" data-fps="15" role="radio" aria-checked="false">15</button>
+          <button type="button" class="seg-btn" data-fps="30" role="radio" aria-checked="true">30</button>
+          <button type="button" class="seg-btn" data-fps="45" role="radio" aria-checked="false">45</button>
+          <button type="button" class="seg-btn" data-fps="60" role="radio" aria-checked="false">60</button>
+        </div>
+      </section>
+
+      <section class="actions-bar" aria-label="快捷操作">
+        <button type="button" class="btn btn-primary" id="btn-firework">试放打铁花</button>
+        <button type="button" class="btn btn-ghost" id="btn-reset">恢复默认</button>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <div class="path-note" id="config-path"></div>
+    </footer>
+  </div>
+</body>
+</html>

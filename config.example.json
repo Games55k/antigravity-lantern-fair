@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "lightWarmBackground": true,
   "sparksEnabled": true,
   "fireworksEnabled": true,
   "contextMeterEnabled": true,
