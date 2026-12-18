@@ -6,7 +6,7 @@
 
 **把一条会呼吸的元宵灯街，点亮在 Antigravity 输入框上。**
 
-[![Version](https://img.shields.io/badge/Version-0.1.2-c2410c?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/Version-0.1.3-c2410c?style=flat-square)](package.json)
 [![Architecture](https://img.shields.io/badge/Antigravity-Plugin%20%2B%20Sidecar-b45309?style=flat-square)](#快速开始)
 [![Dependencies](https://img.shields.io/badge/Dependencies-Zero-339933?style=flat-square)](#安全与边界)
 [![Theme](https://img.shields.io/badge/Theme-Dark%20%26%20Light-7c3aed?style=flat-square)](#深浅色适配)
