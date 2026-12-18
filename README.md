@@ -113,6 +113,10 @@ npm run preview
 
 推荐直接在 Antigravity 右侧辅助面板的 **`+` 菜单 →「上元灯市」** 中打开插件内置设置页，实时开关各项效果并即时热同步到所有窗口（不中断动画）。
 
+<p align="center">
+  <img src="docs/settings-panel.png" alt="上元灯市插件内置设置面板（白天暖纸与夜间模式）" width="100%" />
+</p>
+
 用户配置持久化在 `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/config.json`（本地开发也可放在仓库根目录 `config.json`）。手动编辑同样会在下一轮询自动热生效：
 
 | 配置项 | 默认值 | 说明 |
