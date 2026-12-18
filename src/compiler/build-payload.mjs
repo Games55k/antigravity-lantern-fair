@@ -216,6 +216,10 @@ export const TEARDOWN_EXPRESSION = `(() => {
     document.querySelectorAll('[data-ag-cny27-card]').forEach((el) => el.removeAttribute('data-ag-cny27-card'));
     document.querySelectorAll('[data-ag-cny27-shell]').forEach((el) => el.removeAttribute('data-ag-cny27-shell'));
     document.querySelectorAll('[data-ag-cny27-warm-surface]').forEach((el) => el.removeAttribute('data-ag-cny27-warm-surface'));
+    document.querySelectorAll('[data-ag-cny27-warm-grad]').forEach((el) => {
+      el.removeAttribute('data-ag-cny27-warm-grad');
+      el.style?.removeProperty?.('--cny-warm-grad');
+    });
     document.documentElement.removeAttribute('data-ag-cny27-theme');
     document.documentElement.removeAttribute('data-ag-cny27-warm-bg');
     document.documentElement.removeAttribute('data-ag-cny27-warm-surfaces');

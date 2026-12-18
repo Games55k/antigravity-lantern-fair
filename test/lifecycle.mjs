@@ -820,6 +820,549 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
   assert.equal(stickyProjects.getAttribute('data-ag-cny27-warm-surface'), null);
 });
 
+test('Focused sidebar bar keeps warm tag across hover/unhover cycles, warms hover/scroll synchronously, and rewrites fade gradients', async () => {
+  let pollFn = null;
+  let now = 1000;
+  let mouseoverHandler = null;
+  let removedMouseover = false;
+  let bodyObserverCb = null;
+  const htmlAttrs = new Map();
+  const styleMap = new Map();
+  const headChildren = [];
+
+  let docRef = null;
+  const makeNode = (init = {}) => {
+    const nodeAttrs = new Map();
+    const styleProps = new Map();
+    const children = [];
+    return {
+      isConnected: true,
+      nodeType: 1,
+      get ownerDocument() { return docRef; },
+      get firstElementChild() { return children[0] ?? null; },
+      tagName: 'DIV',
+      id: '',
+      className: '',
+      dataset: {},
+      textContent: '',
+      parentElement: null,
+      children,
+      style: {
+        length: 0,
+        setProperty(k, v) { styleProps.set(k, String(v)); },
+        removeProperty(k) { styleProps.delete(k); },
+        getPropertyValue(k) { return styleProps.get(k) || ''; },
+      },
+      classList: { contains: () => false },
+      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
+      removeAttribute(k) { nodeAttrs.delete(k); },
+      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
+      hasAttribute(k) { return nodeAttrs.has(k); },
+      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
+      matches: () => false,
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 40, width: 260, height: 40 }),
+      clientWidth: 260,
+      clientHeight: 40,
+      getContext: () => null,
+      appendChild(child) { child.parentElement = this; children.push(child); return child; },
+      remove() {
+        const idx = headChildren.indexOf(this);
+        if (idx >= 0) headChildren.splice(idx, 1);
+        this.isConnected = false;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      closest() { return null; },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      ...init,
+    };
+  };
+
+  const html = makeNode({
+    tagName: 'HTML',
+    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
+    removeAttribute(k) { htmlAttrs.delete(k); },
+    hasAttribute(k) { return htmlAttrs.has(k); },
+    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
+  });
+  htmlAttrs.set('data-theme', 'light');
+  const head = makeNode({
+    tagName: 'HEAD',
+    appendChild(child) { child.parentElement = this; headChildren.push(child); return child; },
+  });
+  const body = makeNode({ tagName: 'BODY', parentElement: html });
+  const sidebarDiv = makeNode({
+    tagName: 'DIV',
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 800, width: 260, height: 800 }),
+  });
+
+  // Focused project button (like "iBlog") with blue spread-only focus ring and transient hover state.
+  let iblogHovered = false;
+  const iblogBtn = makeNode({
+    tagName: 'BUTTON',
+    matches: (sel) => (sel.includes(':hover') ? iblogHovered : false),
+  });
+
+  // Bottom sidebar fade gradient above Settings.
+  const bottomFade = makeNode({ tagName: 'DIV' });
+  // Colored brand gradient must NOT be rewritten.
+  const brandGrad = makeNode({ tagName: 'DIV' });
+
+  // Conversation row 1 whose sibling action overlay appears via CSS :hover.
+  const convRow = makeNode({ tagName: 'DIV' });
+  const convTitleBtn = makeNode({
+    tagName: 'BUTTON',
+    closest: (sel) => (sel.includes('button') ? convTitleBtn : null),
+  });
+  let actionsVisible = false;
+  const convActionsOverlay = makeNode({
+    tagName: 'DIV',
+    getBoundingClientRect: () => (actionsVisible
+      ? { left: 190, top: 80, right: 254, bottom: 112, width: 64, height: 32 }
+      : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  });
+  // Conversation row 2 whose overlay is revealed in bubble phase (React onMouseEnter) after capture mouseover.
+  const convRow2 = makeNode({ tagName: 'DIV' });
+  const convTitleBtn2 = makeNode({
+    tagName: 'BUTTON',
+    closest: (sel) => (sel.includes('button') ? convTitleBtn2 : null),
+  });
+  let actions2Visible = false;
+  const convActionsOverlay2 = makeNode({
+    tagName: 'DIV',
+    getBoundingClientRect: () => (actions2Visible
+      ? { left: 190, top: 120, right: 254, bottom: 152, width: 64, height: 32 }
+      : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  });
+  const shell = makeNode({ tagName: 'DIV' });
+  const card = makeNode({ tagName: 'DIV', closest: (sel) => (sel === '.surface-composer' ? shell : null) });
+
+  body.appendChild(sidebarDiv);
+  sidebarDiv.appendChild(iblogBtn);
+  sidebarDiv.appendChild(convRow);
+  convRow.appendChild(convTitleBtn);
+  convRow.appendChild(convActionsOverlay);
+  sidebarDiv.appendChild(convRow2);
+  convRow2.appendChild(convTitleBtn2);
+  convRow2.appendChild(convActionsOverlay2);
+  sidebarDiv.appendChild(bottomFade);
+  body.appendChild(brandGrad);
+  body.appendChild(shell);
+  shell.appendChild(card);
+
+  styleMap.set(html, { backgroundColor: 'rgba(0, 0, 0, 0)', getPropertyValue: () => '' });
+  styleMap.set(body, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', getPropertyValue: () => '' });
+  styleMap.set(sidebarDiv, { backgroundColor: 'rgb(244, 234, 215)', backgroundImage: 'none', position: 'relative' });
+  styleMap.set(bottomFade, {
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    backgroundImage: 'linear-gradient(to bottom, rgba(250, 250, 250, 0), rgb(250, 250, 250))',
+    position: 'absolute',
+  });
+  styleMap.set(brandGrad, {
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    backgroundImage: 'linear-gradient(to right, rgb(59, 130, 246), rgb(147, 51, 234))',
+    position: 'static',
+  });
+  styleMap.set(convRow, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', position: 'relative' });
+  styleMap.set(convTitleBtn, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', position: 'static' });
+  styleMap.set(convRow2, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', position: 'relative' });
+  styleMap.set(convTitleBtn2, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', position: 'static' });
+  styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none' });
+  styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(255, 255, 255)', backgroundImage: 'none' });
+
+  const sandbox = {
+    performance: { now: () => now },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    MutationObserver: class {
+      constructor(cb) { this._cb = cb; }
+      observe(target) { if (target === body) bodyObserverCb = this._cb; }
+      disconnect() {}
+    },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
+    Image: class { addEventListener() {} },
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    getComputedStyle: (node) => {
+      if (node === iblogBtn) {
+        return {
+          backgroundColor: iblogHovered ? 'rgba(0, 0, 0, 0.06)' : 'rgb(245, 245, 245)',
+          backgroundImage: 'none',
+          position: 'static',
+          borderRadius: '8px',
+          // Blue spread-only focus ring (x=0, y=0, blur=0, spread=2px)
+          boxShadow: 'rgb(59, 130, 246) 0px 0px 0px 2px',
+          borderTopWidth: '0px',
+          borderTopStyle: 'none',
+          borderTopColor: 'rgba(0, 0, 0, 0)',
+          getPropertyValue: () => '',
+        };
+      }
+      if (node === convActionsOverlay || node === convActionsOverlay2) {
+        const shown = node === convActionsOverlay ? actionsVisible : actions2Visible;
+        return shown
+          ? {
+              backgroundColor: 'rgb(235, 235, 235)',
+              backgroundImage: 'linear-gradient(to right, rgba(235, 235, 235, 0), rgb(235, 235, 235))',
+              position: 'absolute',
+              borderRadius: '0px',
+              boxShadow: 'none',
+              borderTopWidth: '0px',
+              getPropertyValue: () => '',
+            }
+          : { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', position: 'absolute', getPropertyValue: () => '' };
+      }
+      return styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', position: 'static', getPropertyValue: () => '' };
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setInterval(fn) { pollFn = fn; return 1; },
+    clearInterval() {},
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    document: {
+      readyState: 'complete',
+      hidden: false,
+      location: { pathname: '/' },
+      documentElement: html,
+      head,
+      body,
+      createElement: (tag) => makeNode({ tagName: String(tag || 'DIV').toUpperCase() }),
+      getElementById: (id) => headChildren.find((n) => n.id === id) || null,
+      elementFromPoint: () => null,
+      elementsFromPoint: () => [],
+      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
+      addEventListener(name, fn) { if (name === 'mouseover') mouseoverHandler = fn; },
+      removeEventListener(name, fn) { if (name === 'mouseover' && fn === mouseoverHandler) removedMouseover = true; },
+    },
+  };
+  docRef = sandbox.document;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  const { expression } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
+  assert.equal(vm.runInContext(expression, ctx).mounted, true);
+
+  // 1. Focused iblogBtn with blue focus ring is STILL recognized and tagged as warm chrome
+  assert.equal(iblogBtn.getAttribute('data-ag-cny27-warm-surface'), 'chrome');
+
+  // 2. Neutral-light bottom fade gradient is rewritten to warm chrome; colored brand gradient is untouched
+  assert.equal(bottomFade.getAttribute('data-ag-cny27-warm-grad'), '1');
+  assert.equal(
+    bottomFade.style.getPropertyValue('--cny-warm-grad'),
+    'linear-gradient(to bottom, rgba(244, 234, 215, 0), rgb(244, 234, 215))'
+  );
+  assert.equal(brandGrad.getAttribute('data-ag-cny27-warm-grad'), null);
+
+  // 3. Hovering iblogBtn (translucent hover fill) + poll re-sweep MUST NOT strip its warm tag!
+  iblogHovered = true;
+  now += 2500;
+  pollFn();
+  assert.equal(iblogBtn.getAttribute('data-ag-cny27-warm-surface'), 'chrome', 'Hovering must not strip warm chrome tag');
+
+  // 4. Hovering row 1 warms sibling #ebebeb overlay SYNCHRONOUSLY (0-frame lag, no rAF needed)
+  assert.equal(typeof mouseoverHandler, 'function');
+  actionsVisible = true;
+  mouseoverHandler({ target: convTitleBtn });
+  assert.equal(convActionsOverlay.getAttribute('data-ag-cny27-warm-surface'), 'chrome-muted');
+  assert.equal(convActionsOverlay.getAttribute('data-ag-cny27-warm-grad'), '1');
+  assert.equal(
+    convActionsOverlay.style.getPropertyValue('--cny-warm-grad'),
+    'linear-gradient(to right, rgba(235, 217, 188, 0), rgb(235, 217, 188))'
+  );
+
+  // 5. Fast slide to row 2 where React toggles overlay in bubble phase AFTER capture mouseover ->
+  //    pre-paint microtask catches it immediately without dropping earlier rows.
+  mouseoverHandler({ target: convTitleBtn2 });
+  actions2Visible = true; // simulated bubble-phase React onMouseEnter
+  await Promise.resolve();
+  assert.equal(convActionsOverlay2.getAttribute('data-ag-cny27-warm-surface'), 'chrome-muted');
+  assert.equal(convActionsOverlay2.getAttribute('data-ag-cny27-warm-grad'), '1');
+
+  // 6. Newly mounted virtualized row / React overlay during fast scroll is warmed SYNCHRONOUSLY inside MutationObserver
+  assert.equal(typeof bodyObserverCb, 'function');
+  const mountedSticky = makeNode({ tagName: 'DIV' });
+  sidebarDiv.appendChild(mountedSticky);
+  styleMap.set(mountedSticky, { backgroundColor: 'rgb(250, 250, 250)', backgroundImage: 'none', position: 'sticky' });
+  bodyObserverCb([{ target: sidebarDiv, addedNodes: [mountedSticky] }]);
+  assert.equal(mountedSticky.getAttribute('data-ag-cny27-warm-surface'), 'chrome');
+
+  // 7. Destroy cleans up warm gradient properties and detaches mouseover listener
+  sandbox.__agCny27Voxel.destroy();
+  assert.equal(removedMouseover, true);
+  assert.equal(bottomFade.getAttribute('data-ag-cny27-warm-grad'), null);
+  assert.equal(bottomFade.style.getPropertyValue('--cny-warm-grad'), '');
+  assert.equal(convActionsOverlay.getAttribute('data-ag-cny27-warm-grad'), null);
+  assert.equal(mountedSticky.getAttribute('data-ag-cny27-warm-surface'), null);
+});
+
+test('Layer 1b mirrors literal off-white/gray hover rules, nested Tailwind v4 layers, gradients, and scoped vars at 0ms', () => {
+  const htmlAttrs = new Map();
+  const headChildren = [];
+  let docRef = null;
+
+  const makeRuleStyle = (props = {}, priorities = {}) => {
+    const keys = Object.keys(props);
+    const st = Object.assign([...keys], {
+      backgroundColor: props['background-color'] || '',
+      backgroundImage: props['background-image'] || '',
+      getPropertyValue: (k) => props[k] || '',
+      getPropertyPriority: (k) => priorities[k] || '',
+    });
+    return st;
+  };
+
+  const makeNode = (init = {}) => {
+    const nodeAttrs = new Map();
+    const children = [];
+    return {
+      isConnected: true,
+      nodeType: 1,
+      get ownerDocument() { return docRef; },
+      get firstElementChild() { return children[0] ?? null; },
+      tagName: 'DIV',
+      id: '',
+      className: '',
+      dataset: {},
+      textContent: '',
+      parentElement: null,
+      children,
+      style: { length: 0, setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+      classList: { contains: () => false },
+      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
+      removeAttribute(k) { nodeAttrs.delete(k); },
+      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
+      hasAttribute(k) { return nodeAttrs.has(k); },
+      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
+      matches: () => false,
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 320, bottom: 56, width: 320, height: 56 }),
+      clientWidth: 320,
+      clientHeight: 56,
+      getContext: () => null,
+      appendChild(child) { child.parentElement = this; children.push(child); return child; },
+      remove() {
+        const idx = headChildren.indexOf(this);
+        if (idx >= 0) headChildren.splice(idx, 1);
+        this.isConnected = false;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+        return false;
+      },
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      ...init,
+    };
+  };
+
+  const html = makeNode({
+    tagName: 'HTML',
+    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
+    removeAttribute(k) { htmlAttrs.delete(k); },
+    hasAttribute(k) { return htmlAttrs.has(k); },
+    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
+  });
+  htmlAttrs.set('data-theme', 'light');
+  const head = makeNode({
+    tagName: 'HEAD',
+    appendChild(child) { child.parentElement = this; headChildren.push(child); return child; },
+  });
+  const body = makeNode({ tagName: 'BODY', parentElement: html });
+  const shell = makeNode({ tagName: 'DIV' });
+  const card = makeNode({ tagName: 'DIV', closest: (sel) => (sel === '.surface-composer' ? shell : null) });
+  body.appendChild(shell);
+  shell.appendChild(card);
+
+  // Put 500 colored rules BEFORE the neutral rules to verify fast-path pre-filtering
+  // never exhausts the rule cap on unrelated chromatic rules.
+  const fillerColoredRules = Array.from({ length: 500 }, (_, i) => ({
+    selectorText: `.bg-blue-filler-${i}`,
+    style: makeRuleStyle({ 'background-color': '#3b82f6' }),
+  }));
+
+  const fakeSheet = {
+    ownerNode: { id: 'tailwind-bundle' },
+    cssRules: [
+      ...fillerColoredRules,
+      // Tailwind v3 opacity-var off-white surface
+      {
+        selectorText: '.bg-neutral-50',
+        style: makeRuleStyle({ 'background-color': 'rgb(250 250 250 / var(--tw-bg-opacity, 1))' }),
+      },
+      // Tailwind v4 nested @layer utilities -> .hover\:bg-\[\#ebebeb\] -> &:hover -> @media (hover: hover) -> CSSNestedDeclarations
+      {
+        name: 'utilities',
+        cssRules: [
+          {
+            selectorText: '.hover\\:bg-\\[\\#ebebeb\\]',
+            style: makeRuleStyle({}),
+            cssRules: [
+              {
+                selectorText: '&:hover',
+                style: makeRuleStyle({}),
+                cssRules: [
+                  {
+                    type: 4,
+                    conditionText: '(hover: hover)',
+                    media: { mediaText: '(hover: hover)' },
+                    cssRules: [
+                      {
+                        // CSSNestedDeclarations: no selectorText, inherits parent selector
+                        style: makeRuleStyle({ 'background-color': '#ebebeb' }),
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          // Explicit !important rule must keep !important
+          {
+            selectorText: '.force-sticky-gray',
+            style: makeRuleStyle({ 'background-color': '#f5f5f5' }, { 'background-color': 'important' }),
+          },
+        ],
+      },
+      // Plain CSS linear-gradient with transparent & named white stops
+      {
+        selectorText: '.row-actions-fade',
+        style: makeRuleStyle({ 'background-image': 'linear-gradient(to right, transparent, #ebebeb 35%)' }),
+      },
+      {
+        selectorText: '.bottom-white-fade',
+        style: makeRuleStyle({ 'background-image': 'linear-gradient(to bottom, transparent, white)' }),
+      },
+      // Tailwind --tw-gradient-from / --tw-gradient-to stops
+      {
+        selectorText: '.from-\\[\\#ebebeb\\]',
+        style: makeRuleStyle({
+          '--tw-gradient-from': '#ebebeb var(--tw-gradient-from-position)',
+          '--tw-gradient-to': 'rgb(235 235 235 / 0) var(--tw-gradient-to-position)',
+        }),
+      },
+      // Component-scoped custom surface variable on a non-root class
+      {
+        selectorText: '.sidebar-row:hover',
+        style: makeRuleStyle({ '--row-hover-bg': '#ebebeb' }),
+      },
+      // MUST BE SKIPPED: pure #ffffff solid bg, host var(--background), dark mode, dark @media, bare body, composer card
+      { selectorText: '.bg-white', style: makeRuleStyle({ 'background-color': '#ffffff' }) },
+      { selectorText: '.bg-semantic', style: makeRuleStyle({ 'background-color': 'var(--background)' }) },
+      { selectorText: '.dark .bg-neutral-100', style: makeRuleStyle({ 'background-color': '#f5f5f5' }) },
+      {
+        type: 4,
+        conditionText: '(prefers-color-scheme: dark)',
+        media: { mediaText: '(prefers-color-scheme: dark)' },
+        cssRules: [{ selectorText: '.media-dark-row', style: makeRuleStyle({ 'background-color': '#ebebeb' }) }],
+      },
+      { selectorText: 'body.vscode-light', style: makeRuleStyle({ 'background-color': '#fafafa' }) },
+      { selectorText: '.surface-composer-card', style: makeRuleStyle({ 'background-color': '#fafafa' }) },
+    ],
+  };
+
+  const sandbox = {
+    performance: { now: () => 1000 },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
+    Image: class { addEventListener() {} },
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    getComputedStyle: () => ({ backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', color: '', getPropertyValue: () => '' }),
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    document: {
+      readyState: 'complete',
+      hidden: false,
+      location: { pathname: '/' },
+      documentElement: html,
+      head,
+      body,
+      styleSheets: [fakeSheet],
+      createElement: (tag) => makeNode({ tagName: String(tag || 'DIV').toUpperCase() }),
+      getElementById: (id) => headChildren.find((n) => n.id === id) || null,
+      elementFromPoint: () => null,
+      elementsFromPoint: () => [],
+      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  };
+  docRef = sandbox.document;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  const { expression } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
+  assert.equal(vm.runInContext(expression, ctx).mounted, true);
+
+  const tokenNode = headChildren.find((n) => n.id === 'ag-cny27-warm-tokens');
+  assert.ok(tokenNode, 'Expected mirrored warm token stylesheet');
+  const css = tokenNode.textContent;
+
+  // Mirrored rules use zero-specificity :where(...) and preserve Tailwind opacity var, @layer, @media, and !important parity
+  assert.ok(
+    css.includes(':where(html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg]) .bg-neutral-50{background-color:rgb(244 234 215 / var(--tw-bg-opacity, 1))}'),
+    `Expected mirrored .bg-neutral-50 without forced !important, got: ${css}`
+  );
+  assert.ok(
+    css.includes('@layer utilities{@media (hover: hover){:where(html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg]) .hover\\:bg-\\[\\#ebebeb\\]:hover{background-color:#ebd9bc}}}'),
+    `Expected nested Tailwind v4 @layer + @media + &:hover mirrored rule, got: ${css}`
+  );
+  assert.ok(
+    css.includes('@layer utilities{:where(html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg]) .force-sticky-gray{background-color:#f4ead7 !important}}'),
+    'Expected original !important priority to be preserved'
+  );
+  assert.ok(
+    css.includes('.row-actions-fade{background-image:linear-gradient(to right, rgba(235, 217, 188, 0), rgb(235, 217, 188) 35%)}'),
+    `Expected transparent->#ebebeb fade gradient mirrored cleanly, got: ${css}`
+  );
+  assert.ok(
+    css.includes('.bottom-white-fade{background-image:linear-gradient(to bottom, rgba(251, 244, 230, 0), rgb(251, 244, 230))}'),
+    `Expected transparent->white fade gradient mirrored cleanly, got: ${css}`
+  );
+  assert.ok(
+    css.includes('.from-\\[\\#ebebeb\\]{--tw-gradient-from:#ebd9bc var(--tw-gradient-from-position);--tw-gradient-to:rgba(235, 217, 188, 0) var(--tw-gradient-to-position)}'),
+    `Expected Tailwind --tw-gradient-* stops mirrored cleanly, got: ${css}`
+  );
+  assert.ok(
+    css.includes('.sidebar-row:hover{--row-hover-bg:#ebd9bc}'),
+    `Expected component-scoped custom surface var mirrored cleanly, got: ${css}`
+  );
+
+  // Skipped rules must NEVER appear in mirrored output
+  assert.doesNotMatch(css, /\.bg-white\b/);
+  assert.doesNotMatch(css, /\.bg-semantic\b/);
+  assert.doesNotMatch(css, /\.dark\b/);
+  assert.doesNotMatch(css, /\.media-dark-row\b/);
+  assert.doesNotMatch(css, /body\.vscode-light/);
+  assert.doesNotMatch(css, /surface-composer-card/);
+  assert.doesNotMatch(css, /bg-blue-filler/);
+
+  sandbox.__agCny27Voxel.destroy();
+});
+
 test('Sidecar settings panel server persists config, wakes daemon, triggers firework, and enforces loopback origin security', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-panel-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
