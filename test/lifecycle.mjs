@@ -26,6 +26,7 @@ import {
   TEARDOWN_EXPRESSION,
 } from '../src/compiler/build-payload.mjs';
 import { syncPluginFiles } from '../src/install-plugin.mjs';
+import { createWakeableSleeper, shouldRenewLease } from '../src/inject.mjs';
 import { createFallbackHttpServer, startPanelServer } from '../sidecars/daemon/panel-server.mjs';
 
 test('TEARDOWN_EXPRESSION cancels deferred DOMContentLoaded mount (no resurrection)', () => {
@@ -662,9 +663,13 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
   shell.appendChild(card);
 
   const rootVars = {
-    '--background': '#ffffff',
+    '--background': '#f5f6f8',
+    '--muted': '#745a44',
+    '--accent': '#2563eb',
+    '--secondary': '#e6e7e9',
     '--ag-sidebar-header-bg': '#fafafa',
     '--ag-surface-sticky': '#f8f9fa',
+    '--ag-sidebar-dynamic': 'light-dark(#fafafa, #1e1e1e)',
     '--ag-accent-blue': '#3b82f6',
   };
   const fakeStyleSheet = {
@@ -675,7 +680,7 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
         cssRules: [
           {
             selectorText: ':root, :host',
-            style: Object.assign(['--background', '--ag-sidebar-header-bg', '--ag-surface-sticky', '--ag-accent-blue'], {}),
+            style: Object.assign(['--background', '--muted', '--accent', '--secondary', '--ag-sidebar-header-bg', '--ag-surface-sticky', '--ag-sidebar-dynamic', '--ag-accent-blue'], {}),
           },
         ],
       },
@@ -690,8 +695,26 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
   styleMap.set(sidebarDiv, { backgroundColor: 'rgb(244, 234, 215)', position: 'relative' });
   styleMap.set(scrollWrap, { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'relative' });
   styleMap.set(stickyProjects, { backgroundColor: 'rgb(250, 250, 250)', position: 'sticky' });
-  styleMap.set(projectBtn, { backgroundColor: 'rgb(250, 250, 250)', position: 'static', borderRadius: '0px', boxShadow: 'none', borderTopWidth: '0px' });
-  styleMap.set(actionPillBtn, { backgroundColor: 'rgb(255, 255, 255)', position: 'static', borderRadius: '8px', boxShadow: '0 1px 2px rgba(0,0,0,0.1)', borderTopWidth: '1px' });
+  // Rounded sidebar project header button with transparent border & Tailwind zero-alpha ring reset shadow
+  styleMap.set(projectBtn, {
+    backgroundColor: 'rgb(250, 250, 250)',
+    position: 'static',
+    borderRadius: '8px',
+    boxShadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: 'rgba(0, 0, 0, 0)',
+  });
+  // Visibly bordered/shadowed action pill button must stay untouched
+  styleMap.set(actionPillBtn, {
+    backgroundColor: 'rgb(255, 255, 255)',
+    position: 'static',
+    borderRadius: '8px',
+    boxShadow: '0 1px 2px rgba(0,0,0,0.1)',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: 'rgb(220, 220, 220)',
+  });
   styleMap.set(selectedConv, { backgroundColor: 'rgba(0, 0, 0, 0.06)', position: 'static' });
   styleMap.set(mainPane, { backgroundColor: 'rgb(251, 244, 230)', position: 'relative' });
   styleMap.set(alreadyWarmCard, { backgroundColor: 'rgb(255, 250, 240)', position: 'relative' });
@@ -724,7 +747,17 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
     innerWidth: 1200,
     innerHeight: 800,
     devicePixelRatio: 1,
-    getComputedStyle: (node) => styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'static', getPropertyValue: () => '' },
+    getComputedStyle: (node) => {
+      if (styleMap.has(node)) return styleMap.get(node);
+      // Simulate browser resolving light-dark(#fafafa, #1e1e1e) on the live probe span
+      const resolvedColor = node?.style?.color === 'light-dark(#fafafa, #1e1e1e)' ? 'rgb(250, 250, 250)' : '';
+      return {
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        position: 'static',
+        color: resolvedColor,
+        getPropertyValue: (name) => rootVars[name] || '',
+      };
+    },
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
     setInterval: () => 1,
@@ -759,11 +792,17 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
   const res = vm.runInContext(expression, ctx);
   assert.equal(res.mounted, true);
 
-  // Layer 1 dynamic CSS token style discovered @layer theme custom neutral vars, skipped blue accent
+  // Layer 1 dynamic CSS token style discovered neutral light host tokens,
+  // while preserving dark text --muted (#745a44) and chromatic --accent (#2563eb).
   const tokenStyleNode = headChildren.find((n) => n.id === 'ag-cny27-warm-tokens');
   assert.ok(tokenStyleNode, 'Expected dynamic warm token style element');
+  assert.match(tokenStyleNode.textContent, /--background:#fbf4e6 !important/);
+  assert.match(tokenStyleNode.textContent, /--secondary:#f1e4cd !important/);
   assert.match(tokenStyleNode.textContent, /--ag-sidebar-header-bg:#f4ead7 !important/);
+  assert.match(tokenStyleNode.textContent, /--ag-sidebar-dynamic:#f4ead7 !important/);
   assert.match(tokenStyleNode.textContent, /--ag-surface-sticky:#fbf4e6 !important/);
+  assert.doesNotMatch(tokenStyleNode.textContent, /--muted:/, 'Dark text --muted must never be overridden');
+  assert.doesNotMatch(tokenStyleNode.textContent, /--accent:/, 'Chromatic --accent must never be overridden');
   assert.doesNotMatch(tokenStyleNode.textContent, /--ag-accent-blue/);
 
   // Layer 2 gap-filler caught #fafafa sticky header & flat sidebar button, preserved pill button, selected row & already-warm card
@@ -896,4 +935,37 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   assert.ok(routes.some(([m, r]) => m === 'POST' && r === '/api/config'));
   assert.ok(routes.some(([m, r]) => m === 'POST' && r === '/api/reset'));
   assert.ok(routes.some(([m, r]) => m === 'POST' && r === '/api/firework'));
+});
+
+test('shouldRenewLease immediately renews heartbeat when pollIntervalMs changes lease TTL', () => {
+  // Initial mount must renew immediately
+  assert.equal(shouldRenewLease({ now: 1000, lastLeaseAt: 0, lastLeaseMs: 0, leaseMs: 30000, leaseRenewInterval: 10000 }), true);
+  // Steady state within renewal window skips redundant heartbeat
+  assert.equal(shouldRenewLease({ now: 4000, lastLeaseAt: 1000, lastLeaseMs: 30000, leaseMs: 30000, leaseRenewInterval: 10000 }), false);
+  // Poll interval raised 2s -> 15s (leaseMs 30s -> 225s, renewInterval -> 75s): must renew immediately!
+  assert.equal(shouldRenewLease({ now: 4000, lastLeaseAt: 1000, lastLeaseMs: 30000, leaseMs: 225000, leaseRenewInterval: 75000 }), true);
+  // Poll interval lowered 15s -> 2s: must renew immediately to sync shorter TTL too
+  assert.equal(shouldRenewLease({ now: 5000, lastLeaseAt: 4000, lastLeaseMs: 225000, leaseMs: 30000, leaseRenewInterval: 10000 }), true);
+  // Regular periodic renewal when interval elapses
+  assert.equal(shouldRenewLease({ now: 11000, lastLeaseAt: 1000, lastLeaseMs: 30000, leaseMs: 30000, leaseRenewInterval: 10000 }), true);
+});
+
+test('createWakeableSleeper preserves wake signals raised during an active poll tick', async () => {
+  const sleeper = createWakeableSleeper();
+
+  // Case 1: wake() arrives while tick is busy (before sleep() is entered) -> next sleep returns immediately
+  sleeper.consumePending();
+  sleeper.wake();
+  assert.equal(sleeper.isPending(), true);
+  const t0 = Date.now();
+  await sleeper.sleep(15000);
+  assert.ok(Date.now() - t0 < 200, 'Pending wake signal must skip full poll sleep');
+
+  // Case 2: wake() arrives while actively sleeping -> interrupts timer immediately
+  sleeper.consumePending();
+  const t1 = Date.now();
+  const waiting = sleeper.sleep(15000);
+  setTimeout(() => sleeper.wake(), 15);
+  await waiting;
+  assert.ok(Date.now() - t1 < 500, 'Wake signal during sleep must interrupt timer promptly');
 });

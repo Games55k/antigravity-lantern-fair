@@ -15,10 +15,27 @@
   const OVERLAY_LANDMARKS = 'dialog, [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
   const CHROME_HINT_RE = /(?:^|[\s_-])(?:sidebar|side-bar|sidenav|left-pane|titlebar|title-bar|topbar|top-bar|activitybar|statusbar|nav-rail|navigation)(?:$|[\s_-])/i;
   const CUSTOM_VAR_RE = /^--[a-zA-Z0-9_-]+$/;
+  const SURFACE_VAR_RE = /^--(?:bg|background|surface|canvas|panel|pane|sidebar|side-bar|header|topbar|titlebar|toolbar|statusbar|activitybar|menubar|nav|drawer|card|popover|modal|dialog|menu|dropdown|tooltip|input|field|muted|secondary|subtle|tertiary|border|divider|separator|outline|stroke|hairline|gray|grey|slate|zinc|neutral|stone|color-(?:bg|background|surface|card|border|gray|grey|slate|zinc|neutral|stone)|md-sys-color-(?:surface|background|outline)|vscode-.*(?:background|border)|[a-z0-9]+-(?:bg|background|surface|sidebar|header|panel|card|border|muted|secondary|chrome|sticky))/i;
   const SKIP_VAR_RE = /^--(?:cny|pulse|sw)-|^--(?:color-)?white$|(?:foreground|text|ink|font|icon|glyph|caret|cursor|link|primary|brand|focus|ring|danger|error|warn|warning|success|info|destructive|chart|syntax|token|diff|added|deleted|modified|shadow|radius|spacing|size|width|height|padding|margin|gap|z-|duration|ease|opacity|blur|tracking|leading|weight)/i;
+  const KNOWN_HOST_VARS = [
+    '--background', '--secondary', '--sidebar', '--sidebar-background', '--muted', '--sidebar-accent',
+    '--accent', '--card', '--popover', '--input', '--border', '--sidebar-border', '--card-border',
+    '--color-background', '--color-background-primary', '--color-background-secondary', '--color-background-tertiary',
+    '--color-card', '--color-border-primary', '--color-border-secondary',
+    '--surface-base', '--surface-primary', '--surface-secondary', '--surface-sidebar', '--surface-elevated', '--surface-card',
+    '--vscode-editor-background', '--vscode-panel-background', '--vscode-tab-activeBackground', '--vscode-breadcrumb-background',
+    '--vscode-sideBar-background', '--vscode-sideBarSectionHeader-background', '--vscode-activityBar-background',
+    '--vscode-titleBar-activeBackground', '--vscode-titleBar-inactiveBackground', '--vscode-statusBar-background',
+    '--vscode-tab-inactiveBackground', '--vscode-editorGroupHeader-tabsBackground', '--vscode-editorWidget-background',
+    '--vscode-menu-background', '--vscode-dropdown-background', '--vscode-input-background', '--vscode-quickInput-background',
+    '--vscode-notifications-background', '--vscode-panel-border', '--vscode-sideBar-border', '--vscode-editorGroup-border',
+    '--vscode-widget-border', '--vscode-titleBar-border', '--vscode-tab-border', '--vscode-chat-requestBackground',
+    '--vscode-list-hoverBackground', '--vscode-list-activeSelectionBackground', '--vscode-list-inactiveSelectionBackground',
+  ];
   const ROOT_RULE_RE = /(?::root|\bhtml\b|\bbody\b|\.light\b|\.theme-light\b|\.vscode-light\b|\[data-theme)/i;
   const REJECT_TAGS = new Set(['SVG', 'CANVAS', 'IFRAME', 'WEBVIEW', 'VIDEO', 'AUDIO', 'IMG', 'PICTURE', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE']);
   const CONTAINER_TAGS = new Set(['DIV', 'SECTION', 'ASIDE', 'NAV', 'HEADER', 'FOOTER', 'MAIN', 'ARTICLE', 'UL', 'OL', 'LI', 'DIALOG', 'PRE', 'FORM', 'DETAILS', 'SUMMARY']);
+  const HEADER_BAR_TAGS = new Set(['BUTTON', 'A', 'H1', 'H2', 'H3', 'H4']);
   const WARM_SWATCHES = {
     bg: { hex: '#fbf4e6', rgb: '251, 244, 230', hsl: '40 72% 94%' },
     chrome: { hex: '#f4ead7', rgb: '244, 234, 215', hsl: '39 57% 90%' },
@@ -136,16 +153,22 @@
   }
 
   function pickWarmSwatch(varName, info) {
+    if (/^--(?:background|color-background(?:-primary)?|surface-(?:base|primary)|vscode-(?:(?:editor|panel|breadcrumb)-background|tab-activeBackground))$/i.test(varName)) {
+      return WARM_SWATCHES.bg;
+    }
     if (/(?:border|divider|outline|separator|stroke|hairline)/i.test(varName)) {
       return info.lum < 0.86 ? WARM_SWATCHES.cardBorder : WARM_SWATCHES.border;
     }
-    if (/(?:sidebar|side-bar|nav|rail|drawer|activity|titlebar|title-bar|header|topbar|top-bar|toolbar|menubar|statusbar|chrome|tab-inactive)/i.test(varName)) {
+    if (/(?:sidebar|side-bar|nav|rail|drawer|activity|titlebar|title-bar|header|topbar|top-bar|toolbar|menubar|statusbar|chrome|tab-inactive|color-background-secondary|surface-secondary)/i.test(varName)) {
       return info.lum < 0.91 ? WARM_SWATCHES.accent : WARM_SWATCHES.chrome;
     }
-    if (/(?:popover|menu|dropdown|tooltip|modal|dialog|card|elevated|input|field)/i.test(varName)) {
+    if (/(?:popover|menu|dropdown|tooltip|modal|dialog|card|elevated|input|field|widget|notifications)/i.test(varName)) {
       return WARM_SWATCHES.card;
     }
-    if (/(?:hover|active|selected|muted|subtle|tertiary|secondary|chip|badge|pill|well|track|container-high|container-highest)/i.test(varName)) {
+    if (/^--secondary$/i.test(varName)) {
+      return info.lum >= 0.92 ? WARM_SWATCHES.chrome : WARM_SWATCHES.muted;
+    }
+    if (/(?:hover|active|selected|muted|subtle|tertiary|secondary|chip|badge|pill|well|track|container-high|container-highest|chat-request)/i.test(varName)) {
       return info.lum < 0.9 ? WARM_SWATCHES.accent : WARM_SWATCHES.muted;
     }
     if (info.lum >= 0.965) return WARM_SWATCHES.bg;
@@ -174,15 +197,59 @@
     return withAttrSuspended(doc?.documentElement, WARM_BG_ATTR, fn);
   }
 
-  function collectDynamicWarmTokensCss(doc) {
+  function isTransparentColor(color) {
+    const raw = String(color || '').trim();
+    if (!raw || raw === 'transparent') return true;
+    const m = raw.match(/[,/]\s*([0-9.]+)(%?)\s*\)$/);
+    if (!m) return false;
+    const a = m[2] === '%' ? Number(m[1]) / 100 : Number(m[1]);
+    return Number.isFinite(a) && a <= 0.02;
+  }
+
+  function hasVisibleShadow(shadow) {
+    const raw = String(shadow || '').trim();
+    if (!raw || raw === 'none') return false;
+    const parts = raw.split(/,(?![^(]*\))/);
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i].trim();
+      if (!p || p === 'none') continue;
+      const col = p.match(/rgba?\([^)]+\)|color\([^)]+\)|oklch\([^)]+\)|hsla?\([^)]+\)|#[0-9a-f]{3,8}/i)?.[0];
+      if (!col || !isTransparentColor(col)) return true;
+    }
+    return false;
+  }
+
+  function hasVisibleEdge(cs) {
+    const bw = parseFloat(cs.borderTopWidth) || 0;
+    if (bw > 0 && cs.borderTopStyle !== 'none' && !isTransparentColor(cs.borderTopColor)) return true;
+    return hasVisibleShadow(cs.boxShadow);
+  }
+
+  function resolveCssColorInfo(raw, probe) {
+    const direct = parseColorInfo(raw);
+    if (direct) return direct;
+    if (!probe || !raw) return null;
+    try {
+      probe.style.color = '';
+      probe.style.color = raw;
+      if (!probe.style.color) return null;
+      const resolved = getComputedStyle(probe).color;
+      return parseColorInfo(resolved);
+    } catch {
+      return null;
+    }
+  }
+
+  function collectDynamicWarmTokensCss(doc, scopeAnchor = null) {
     try {
       if (typeof getComputedStyle !== 'function' || !doc?.documentElement) return '';
-      const names = new Set();
+      const names = new Set(KNOWN_HOST_VARS);
       const addFromStyle = (st) => {
         if (!st || !st.length) return;
         for (let i = 0; i < st.length; i++) {
           const prop = st[i];
-          if (typeof prop === 'string' && prop.startsWith('--') && CUSTOM_VAR_RE.test(prop) && !SKIP_VAR_RE.test(prop)) {
+          if (typeof prop === 'string' && prop.startsWith('--') && CUSTOM_VAR_RE.test(prop) &&
+              !SKIP_VAR_RE.test(prop) && SURFACE_VAR_RE.test(prop)) {
             names.add(prop);
           }
         }
@@ -214,20 +281,38 @@
       if (!names.size) return '';
       const decls = [];
       withWarmSuspended(doc, () => {
-        const htmlStyle = getComputedStyle(doc.documentElement);
-        const bodyStyle = doc.body ? getComputedStyle(doc.body) : null;
-        for (const name of names) {
-          let raw = (htmlStyle.getPropertyValue?.(name) || '').trim();
-          if (!raw && bodyStyle) raw = (bodyStyle.getPropertyValue?.(name) || '').trim();
-          if (!raw) continue;
-          const info = parseColorInfo(raw);
-          if (!info || info.alpha < 0.8 || info.lum < 0.78 || info.chroma > 0.09) continue;
-          const swatch = pickWarmSwatch(name, info);
-          decls.push(`${name}:${formatWarmSwatch(swatch, info)} !important`);
+        const probeHost = scopeAnchor?.isConnected ? scopeAnchor : (doc.body || doc.documentElement);
+        let probe = null;
+        if (probeHost && typeof doc.createElement === 'function') {
+          try {
+            probe = doc.createElement('span');
+            probe.setAttribute?.(OWNED_ATTR, '1');
+            if (probe.style) probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+            probeHost.appendChild(probe);
+          } catch {
+            probe = null;
+          }
+        }
+        try {
+          const probeStyle = probe ? getComputedStyle(probe) : null;
+          const htmlStyle = getComputedStyle(doc.documentElement);
+          const bodyStyle = doc.body ? getComputedStyle(doc.body) : null;
+          for (const name of names) {
+            let raw = (probeStyle?.getPropertyValue?.(name) || '').trim();
+            if (!raw) raw = (htmlStyle.getPropertyValue?.(name) || '').trim();
+            if (!raw && bodyStyle) raw = (bodyStyle.getPropertyValue?.(name) || '').trim();
+            if (!raw) continue;
+            const info = resolveCssColorInfo(raw, probe);
+            if (!info || info.alpha < 0.8 || info.lum < 0.78 || info.chroma > 0.09) continue;
+            const swatch = pickWarmSwatch(name, info);
+            decls.push(`${name}:${formatWarmSwatch(swatch, info)} !important`);
+          }
+        } finally {
+          try { probe?.remove?.(); } catch {}
         }
       });
       if (!decls.length) return '';
-      return `html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg],html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] :is(body,.light,.theme-light,.vscode-light,[data-theme="light"]){${decls.join(';')}}`;
+      return `html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg],html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] :is(body,#root,#app,.monaco-workbench,.light,.theme-light,.vscode-light,[data-theme="light"]){${decls.join(';')}}`;
     } catch {}
     return '';
   }
@@ -2084,13 +2169,14 @@
       lastTokenSig = '';
       try { doc.documentElement?.removeAttribute(WARM_BG_ATTR); } catch {}
     }
-    function syncWarmTokens(force = false) {
+    function syncWarmTokens(force = false, format = 'color') {
       const sheetsLen = doc.styleSheets?.length || 0;
       const inlineLen = (doc.documentElement?.style?.length || 0) + (doc.body?.style?.length || 0);
-      const sig = `${sheetsLen}:${inlineLen}`;
+      const sig = `${format}:${sheetsLen}:${inlineLen}`;
       if (!force && sig === lastTokenSig && tokenStyle?.isConnected) return;
       lastTokenSig = sig;
-      const css = collectDynamicWarmTokensCss(doc);
+      const scopeAnchor = (shell || card)?.parentElement || doc.body || doc.documentElement;
+      const css = collectDynamicWarmTokensCss(doc, scopeAnchor);
       if (!css) {
         if (tokenStyle) tokenStyle.textContent = '';
         return;
@@ -2187,13 +2273,13 @@
           const r = el.getBoundingClientRect?.();
           if (r && (r.width < 28 || r.height < 22)) return null;
           const radius = parseFloat(cs.borderRadius) || 0;
-          const hasEdge = (cs.boxShadow && cs.boxShadow !== 'none') || (parseFloat(cs.borderTopWidth) || 0) > 0;
-          if (el.tagName === 'BUTTON') {
-            const isFlatHeaderBar = pos === 'sticky' || (inChrome && radius <= 2 && !hasEdge && (!r || r.width >= 120));
-            if (!isFlatHeaderBar) return null;
+          const hasEdge = hasVisibleEdge(cs);
+          if (HEADER_BAR_TAGS.has(el.tagName)) {
+            const isSidebarBar = pos === 'sticky' || (inChrome && !hasEdge && (!r || r.width >= 80));
+            if (!isSidebarBar) return null;
           }
           const overlay = Boolean(el.matches?.(OVERLAY_LANDMARKS)) ||
-            ((pos === 'fixed' || pos === 'absolute') && cs.boxShadow && cs.boxShadow !== 'none' &&
+            ((pos === 'fixed' || pos === 'absolute') && hasVisibleShadow(cs.boxShadow) &&
               (!r || r.height < innerH * 0.85));
           if (overlay) return 'card';
 
@@ -2215,35 +2301,32 @@
           return 'accent';
         };
 
-        if (typeof doc.createTreeWalker === 'function' && body) {
-          const walker = doc.createTreeWalker(body, 1, {
-            acceptNode(node) {
-              if (isOwnedOrComposer(node) || REJECT_TAGS.has(node.tagName)) return 2; // FILTER_REJECT
-              if (CONTAINER_TAGS.has(node.tagName) || node.tagName === 'BUTTON' || node.hasAttribute?.('role')) {
-                return 1; // FILTER_ACCEPT
-              }
-              return 3; // FILTER_SKIP
-            },
-          });
-          let visited = 0;
-          let node = walker.nextNode();
-          while (node && visited < 1500) {
-            visited += 1;
+        if (body && body.children?.length) {
+          // Breadth-first walk ensures a deep chat transcript can never starve
+          // sidebars, headers, or sticky project groups in sibling panes.
+          const queue = [];
+          for (let i = 0; i < body.children.length; i++) queue.push(body.children[i]);
+          let headIdx = 0;
+          let checked = 0;
+          while (headIdx < queue.length && checked < 3500) {
+            const node = queue[headIdx++];
+            if (!node || isOwnedOrComposer(node) || REJECT_TAGS.has(node.tagName)) continue;
             const parentInChrome = Boolean(node.parentElement && chromeSet.has(node.parentElement));
             let inChrome = parentInChrome || isChromeHint(node);
-            if (!inChrome && node.parentElement) {
-              for (let p = node.parentElement; p && p !== body; p = p.parentElement) {
-                if (chromeSet.has(p)) { inChrome = true; break; }
+            if (inChrome) chromeSet.add(node);
+            if (CONTAINER_TAGS.has(node.tagName) || HEADER_BAR_TAGS.has(node.tagName) || node.hasAttribute?.('role')) {
+              checked += 1;
+              const cs = getComputedStyle(node);
+              const kind = classifyElement(node, cs, inChrome);
+              if (kind) {
+                next.set(node, kind);
+                if (kind === 'chrome') chromeSet.add(node);
               }
             }
-            const cs = getComputedStyle(node);
-            if (inChrome) chromeSet.add(node);
-            const kind = classifyElement(node, cs, inChrome);
-            if (kind) {
-              next.set(node, kind);
-              if (kind === 'chrome') chromeSet.add(node);
+            const kids = node.children;
+            if (kids && kids.length && queue.length < 12000) {
+              for (let i = 0; i < kids.length; i++) queue.push(kids[i]);
             }
-            node = walker.nextNode();
           }
         } else {
           // Minimal-DOM fallback (e.g. unit test sandboxes without createTreeWalker).
@@ -2306,10 +2389,12 @@
       const wantWarm = config.enabled !== false && config.lightWarmBackground !== false && tone === 'light';
       if (wantWarm) {
         const hadWarm = html.getAttribute(WARM_BG_ATTR) !== null;
-        if (!hadWarm || toneChanged) {
-          html.setAttribute(WARM_BG_ATTR, detectWarmTokenFormat(doc));
+        let format = html.getAttribute(WARM_BG_ATTR) || 'color';
+        if (!hadWarm || toneChanged || forceSurfaces) {
+          format = detectWarmTokenFormat(doc);
+          html.setAttribute(WARM_BG_ATTR, format);
         }
-        syncWarmTokens(forceSurfaces || !hadWarm || toneChanged);
+        syncWarmTokens(forceSurfaces || !hadWarm || toneChanged, format);
         ensureWarmObserver();
         if (forceSurfaces || !hadWarm || toneChanged || performance.now() - lastWarmProbe > 2000) {
           syncWarmSurfaces();
@@ -2395,7 +2480,11 @@
       if (card?.contains(event.target)) updateText();
     }
     function onScroll() {
-      if (!frieze || doc.hidden) return;
+      if (doc.hidden) return;
+      if (doc.documentElement?.getAttribute?.(WARM_BG_ATTR) !== null) {
+        queueWarmSweep();
+      }
+      if (!frieze) return;
       clearTimeout(scrollProbe);
       const wait = 70 - (performance.now() - lastProbe);
       if (wait <= 0) checkClearance();

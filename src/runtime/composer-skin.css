@@ -31,9 +31,10 @@ html[data-ag-cny27-theme="light"] [data-ag-cny27-card] {
   --cny-edge: #b6672d;
   --cny-deck: linear-gradient(105deg,#fff7e6,#fffaf1 65%,#fdf1da);
 }
-/* Soft warm rice-paper hierarchy for light mode (preserves transparent browser punch-throughs). */
-html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg],
-html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] :is(body, .light, .theme-light, .vscode-light, [data-theme="light"]) {
+/* Soft warm rice-paper palette for light mode (preserves transparent browser punch-throughs).
+   Host CSS custom properties are mapped dynamically only after verifying their live native values
+   are neutral light colors, avoiding unintended overrides of dark text or accent tokens. */
+html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] {
   --cny-warm-bg: #fbf4e6;
   --cny-warm-chrome: #f4ead7;
   --cny-warm-muted: #f1e4cd;
@@ -42,79 +43,6 @@ html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] :is(body, .light, .them
   --cny-warm-card: #fffaf0;
   --cny-warm-border: #e4d4bc;
   --cny-warm-card-border: #decab0;
-  --color-background: #fbf4e6 !important;
-  --color-background-primary: #fbf4e6 !important;
-  --color-background-secondary: #f4ead7 !important;
-  --color-background-tertiary: #f1e4cd !important;
-  --color-card: #fffaf0 !important;
-  --color-border-primary: #e4d4bc !important;
-  --color-border-secondary: #decab0 !important;
-  --surface-base: #fbf4e6 !important;
-  --surface-primary: #fbf4e6 !important;
-  --surface-secondary: #f4ead7 !important;
-  --surface-sidebar: #f4ead7 !important;
-  --surface-elevated: #fffaf0 !important;
-  --surface-card: #fffaf0 !important;
-  --vscode-editor-background: #fbf4e6 !important;
-  --vscode-panel-background: #fbf4e6 !important;
-  --vscode-tab-activeBackground: #fbf4e6 !important;
-  --vscode-breadcrumb-background: #fbf4e6 !important;
-  --vscode-sideBar-background: #f4ead7 !important;
-  --vscode-sideBarSectionHeader-background: #f1e4cd !important;
-  --vscode-activityBar-background: #f4ead7 !important;
-  --vscode-titleBar-activeBackground: #f4ead7 !important;
-  --vscode-titleBar-inactiveBackground: #f1e4cd !important;
-  --vscode-statusBar-background: #f4ead7 !important;
-  --vscode-tab-inactiveBackground: #f4ead7 !important;
-  --vscode-editorGroupHeader-tabsBackground: #f4ead7 !important;
-  --vscode-editorWidget-background: #fffaf0 !important;
-  --vscode-menu-background: #fffaf0 !important;
-  --vscode-dropdown-background: #fffaf0 !important;
-  --vscode-input-background: #fffaf0 !important;
-  --vscode-quickInput-background: #fffaf0 !important;
-  --vscode-notifications-background: #fffaf0 !important;
-  --vscode-panel-border: #e4d4bc !important;
-  --vscode-sideBar-border: #e4d4bc !important;
-  --vscode-editorGroup-border: #e4d4bc !important;
-  --vscode-widget-border: #decab0 !important;
-  --vscode-titleBar-border: #e4d4bc !important;
-  --vscode-tab-border: #e4d4bc !important;
-  --vscode-chat-requestBackground: #f1e4cd !important;
-  --vscode-list-hoverBackground: #f1e4cd !important;
-  --vscode-list-activeSelectionBackground: #ebd9bc !important;
-  --vscode-list-inactiveSelectionBackground: #f1e4cd !important;
-}
-html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg="color"],
-html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg="color"] :is(body, .light, .theme-light, .vscode-light, [data-theme="light"]) {
-  --background: #fbf4e6 !important;
-  --secondary: #f4ead7 !important;
-  --sidebar: #f4ead7 !important;
-  --sidebar-background: #f4ead7 !important;
-  --muted: #f1e4cd !important;
-  --sidebar-accent: #f1e4cd !important;
-  --accent: #efe0c6 !important;
-  --card: #fffaf0 !important;
-  --popover: #fffaf0 !important;
-  --input: #fffaf0 !important;
-  --border: #e4d4bc !important;
-  --sidebar-border: #e4d4bc !important;
-  --card-border: #decab0 !important;
-}
-html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg="hsl"],
-html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg="hsl"] :is(body, .light, .theme-light, .vscode-light, [data-theme="light"]) {
-  --background: 40 72% 94% !important;
-  --secondary: 39 57% 90% !important;
-  --sidebar: 39 57% 90% !important;
-  --sidebar-background: 39 57% 90% !important;
-  --muted: 38 56% 87% !important;
-  --sidebar-accent: 38 56% 87% !important;
-  --accent: 38 56% 86% !important;
-  --card: 40 100% 97% !important;
-  --popover: 40 100% 97% !important;
-  --input: 40 100% 97% !important;
-  --border: 36 43% 82% !important;
-  --sidebar-border: 36 43% 82% !important;
-  --card-border: 34 42% 78% !important;
 }
 html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg][data-ag-cny27-warm-surfaces="1"] :not(html):not(body)[data-ag-cny27-warm-surface="main"] {
   background-color: var(--cny-warm-bg) !important;

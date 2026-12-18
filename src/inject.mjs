@@ -131,6 +131,55 @@ export async function runOnce() {
   return { ok: injected > 0, injected };
 }
 
+export function shouldRenewLease({ now, lastLeaseAt = 0, lastLeaseMs = 0, leaseMs = 0, leaseRenewInterval = 0 }) {
+  if (!lastLeaseAt) return true;
+  if (lastLeaseMs !== leaseMs) return true;
+  return now - lastLeaseAt >= leaseRenewInterval;
+}
+
+export function createWakeableSleeper() {
+  let pending = false;
+  let wakeActive = null;
+
+  return {
+    wake() {
+      pending = true;
+      if (wakeActive) {
+        const fn = wakeActive;
+        wakeActive = null;
+        fn();
+      }
+    },
+    consumePending() {
+      pending = false;
+    },
+    isPending() {
+      return pending;
+    },
+    sleep(ms, isStopping = () => false) {
+      if (pending || isStopping()) return Promise.resolve();
+      return new Promise((resolve) => {
+        if (pending || isStopping()) {
+          resolve();
+          return;
+        }
+        let timer = null;
+        const finish = () => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (wakeActive === finish) wakeActive = null;
+          resolve();
+        };
+        wakeActive = finish;
+        timer = setTimeout(finish, ms);
+        timer.unref?.();
+      });
+    },
+  };
+}
+
 export function startWatchDaemon({
   managedBySidecar = false,
   replaceExisting = managedBySidecar,
@@ -138,18 +187,12 @@ export function startWatchDaemon({
   onShutdown = null,
 } = {}) {
   const ownerToken = crypto.randomBytes(12).toString('hex');
-  const sessions = new Map(); // targetId -> { session, scriptId, lastAssetHash, lastHash, lastPushKey, lastLeaseAt }
+  const sessions = new Map(); // targetId -> { session, scriptId, lastAssetHash, lastHash, lastPushKey, lastLeaseAt, lastLeaseMs }
   let stopping = false;
-  let sleepResolve = null;
+  const sleeper = createWakeableSleeper();
   let currentPort = readCdpPort();
 
-  const wakeSleep = () => {
-    if (sleepResolve) {
-      const fn = sleepResolve;
-      sleepResolve = null;
-      fn();
-    }
-  };
+  const wakeSleep = () => sleeper.wake();
 
   const cleanup = async ({ teardownPages = false, exitCode = 0 } = {}) => {
     if (stopping) return;
@@ -277,6 +320,7 @@ export function startWatchDaemon({
         return;
       }
 
+      sleeper.consumePending();
       const cfg = readConfig();
       const pollMs = cfg.pollIntervalMs || 2000;
       const leaseMs = Math.max(30000, pollMs * 15);
@@ -312,7 +356,7 @@ export function startWatchDaemon({
             if (!entry) {
               try {
                 const session = await CdpSession.connect(page.webSocketDebuggerUrl);
-                entry = { session, scriptId: null, lastAssetHash: '', lastHash: '', lastPushKey: '', lastLeaseAt: 0 };
+                entry = { session, scriptId: null, lastAssetHash: '', lastHash: '', lastPushKey: '', lastLeaseAt: 0, lastLeaseMs: 0 };
                 session.onClose = () => sessions.delete(page.id);
                 sessions.set(page.id, entry);
                 log(`Attached window: "${(page.title || 'Antigravity').slice(0, 48)}"`);
@@ -334,6 +378,7 @@ export function startWatchDaemon({
                 entry.lastHash = codeHash;
                 entry.lastPushKey = '';
                 entry.lastLeaseAt = 0;
+                entry.lastLeaseMs = 0;
               } else if (entry.lastHash !== codeHash) {
                 const synced = await entry.session.evaluate(configSyncExpr, 3000);
                 if (entry.scriptId) {
@@ -346,20 +391,26 @@ export function startWatchDaemon({
                   await entry.session.evaluate(expression, 8000);
                   entry.lastPushKey = '';
                   entry.lastLeaseAt = 0;
+                  entry.lastLeaseMs = 0;
                 }
                 entry.lastHash = codeHash;
               }
 
-              // Renew page-side heartbeat lease independently of telemetry changes.
+              // Renew page-side heartbeat lease on schedule or immediately when lease TTL changes.
               const now = Date.now();
-              if (now - entry.lastLeaseAt >= leaseRenewInterval) {
+              if (shouldRenewLease({ now, lastLeaseAt: entry.lastLeaseAt, lastLeaseMs: entry.lastLeaseMs, leaseMs, leaseRenewInterval })) {
                 const hb = await entry.session.evaluate(heartbeatExpr, 2500);
                 if (hb && hb.unmounted) {
                   entry.lastAssetHash = '';
                   entry.lastHash = '';
+                  entry.lastLeaseAt = 0;
+                  entry.lastLeaseMs = 0;
                   continue;
                 }
-                if (hb?.ok) entry.lastLeaseAt = now;
+                if (hb?.ok) {
+                  entry.lastLeaseAt = now;
+                  entry.lastLeaseMs = leaseMs;
+                }
               }
 
               // A page reload can keep the target ID but create a fresh controller.
@@ -373,6 +424,8 @@ export function startWatchDaemon({
                 if (res && res.unmounted) {
                   entry.lastAssetHash = '';
                   entry.lastHash = '';
+                  entry.lastLeaseAt = 0;
+                  entry.lastLeaseMs = 0;
                 } else if (res?.ok) {
                   entry.lastPushKey = pushKey;
                 }
@@ -388,14 +441,7 @@ export function startWatchDaemon({
       }
 
       if (stopping) break;
-      await new Promise((resolve) => {
-        sleepResolve = resolve;
-        const timer = setTimeout(() => {
-          sleepResolve = null;
-          resolve();
-        }, pollMs);
-        timer.unref?.();
-      });
+      await sleeper.sleep(pollMs, () => stopping);
     }
   })();
 

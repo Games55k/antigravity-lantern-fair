@@ -123,12 +123,13 @@ test('The skin never reserves a banner or changes the host box size', () => {
   assert.match(css, /\.ag-cny27-frieze\s*\{[^}]*position:\s*absolute/);
 });
 
-test('Security & hygiene gates: zero innerHTML, zero :has(), 100% ASCII CSS', () => {
+test('Security & hygiene gates: zero innerHTML, zero :has(), 100% ASCII CSS, no blind host var overrides', () => {
   const css = fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', 'composer-skin.css'), 'utf8');
   const runtime = fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', 'lantern-composer.js'), 'utf8');
   const panelJs = fs.readFileSync(path.join(ROOT_DIR, 'sidecars', 'daemon', 'panel.js'), 'utf8');
   assert.equal(/:has\s*\(/.test(css), false, 'CSS must not use :has()');
   assert.equal(/[^\x00-\x7F]/.test(css), false, 'CSS must be 100% ASCII');
+  assert.equal(/(?:^|[;\s])--(?:muted|accent|secondary|background)\s*:/.test(css), false, 'CSS must not blindly override host tokens statically');
   assert.equal(/innerHTML/.test(runtime), false, 'Runtime must not use innerHTML');
   assert.equal(/innerHTML/.test(panelJs), false, 'Panel UI must not use innerHTML');
 });
