@@ -173,8 +173,8 @@ export function createWakeableSleeper() {
           resolve();
         };
         wakeActive = finish;
+        // This timer may be the daemon's only live handle while CDP is offline.
         timer = setTimeout(finish, ms);
-        timer.unref?.();
       });
     },
   };

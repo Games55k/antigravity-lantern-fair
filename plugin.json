@@ -1,8 +1,8 @@
 {
   "name": "antigravity-lantern-fair",
   "displayName": "上元灯市 · Antigravity Lantern Fair",
-  "description": "上元灯市 · Antigravity 输入框微缩灯街皮肤。闲时摊前人来人往，思考时提灯穿街过桥，完成时绽放打铁花，檐角鞭炮随上下文接长。",
-  "version": "0.1.3",
+  "description": "上元灯市 · Antigravity 输入框上的十二时辰。晨雾初起，黄昏掌灯，思考时提灯过桥，夜深茶楼为你留灯。",
+  "version": "0.1.4",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Games55k",

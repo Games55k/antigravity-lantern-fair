@@ -125,6 +125,21 @@ html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg][data-ag-cny27-warm-surf
 .ag-cny27-sky, .ag-cny27-eaves {
   background-image: url("/src/runtime/moon-city.webp");
   background-repeat: no-repeat;
+  filter: var(--cny-city);
+}
+.ag-cny27-horizon {
+  left: 0;
+  width: 100%;
+  mask-image: linear-gradient(to right, #000 44%, transparent 73%);
+}
+.ag-cny27-painting::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* Cool the distant peaks only. The stall and its silk lantern remain amber. */
+  background: linear-gradient(100deg, #133b74, #102f60 23%, transparent 56%);
+  mix-blend-mode: color;
+  opacity: var(--cny-blue);
 }
 .ag-cny27-sky {
   left: 0;
@@ -141,12 +156,14 @@ html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg][data-ag-cny27-warm-surf
 }
 .ag-cny27-market {
   right: 0;
+  filter: var(--cny-fair);
   background: url("/src/runtime/lantern-fair.webp") center / 100% 100% no-repeat;
   mask-image: linear-gradient(to right,transparent,#000 32%);
 }
 .ag-cny27-sparks {
   width: 100%;
   left: 0;
+  z-index: 1;
 }
 .ag-cny27-stage[data-small] .ag-cny27-painting {
   mask-image: linear-gradient(to right,transparent var(--cny-inset),#000 calc(var(--cny-inset) + 26%));
@@ -167,8 +184,8 @@ html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-paintin
 }
 .ag-cny27-stage[data-state="complete"] .ag-cny27-market { animation: cny27-flower 1.15s ease-out; }
 @keyframes cny27-flower {
-  0% { filter: brightness(1.6); }
-  100% { filter: brightness(1); }
+  0% { filter: var(--cny-fair) brightness(1.6); }
+  100% { filter: var(--cny-fair) brightness(1); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-cny27-market { animation: none !important; }
@@ -196,10 +213,17 @@ html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-paintin
 .ag-cny27-parade, .ag-cny27-garden {
   width: 256px;
   height: 56px;
+  isolation: isolate;
+}
+.ag-cny27-roofs {
+  inset: 0;
+  z-index: -1;
+  filter: var(--cny-roof);
   background: url("/src/runtime/market-rim.webp") left bottom / 512px 56px no-repeat;
 }
 .ag-cny27-parade { left: 5px; transform-origin: left bottom; }
-.ag-cny27-garden { right: 3px; transform-origin: right bottom; background-position: right bottom; }
+.ag-cny27-garden { right: 3px; transform-origin: right bottom; }
+.ag-cny27-garden > .ag-cny27-roofs { background-position: right bottom; }
 /* Let text take priority. On the way back, wait out short gaps between
    messages before revealing the street. Keep the hit-test geometry still. */
 .ag-cny27-parade, .ag-cny27-garden, .ag-cny27-passage {
@@ -287,7 +311,7 @@ html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-paintin
     radial-gradient(ellipse 48px 13px at 184px 38px, #ff952966,transparent);
 }
 .ag-cny27-parade::after, .ag-cny27-garden::after {
-  opacity: .54;
+  opacity: calc(.54 * var(--cny-light));
   transition: opacity .55s;
 }
 .ag-cny27-parade::after {
@@ -304,10 +328,10 @@ html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-paintin
   animation: cny27-flare 1.2s ease-out;
 }
 @keyframes cny27-candle {
-  0% { opacity: .43; }
-  41% { opacity: .82; }
-  56% { opacity: .68; }
-  100% { opacity: 1; }
+  0% { opacity: calc(.43 * var(--cny-light)); }
+  41% { opacity: calc(.82 * var(--cny-light)); }
+  56% { opacity: calc(.68 * var(--cny-light)); }
+  100% { opacity: var(--cny-light); }
 }
 @keyframes cny27-flare {
   0%, 21% { filter: brightness(1.9); opacity: 1; }
@@ -343,6 +367,7 @@ html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-paintin
   .ag-cny27-embers, .ag-cny27-visitors, .ag-cny27-parade::after { display: block; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .ag-cny27-parade::before, .ag-cny27-garden::before { opacity: var(--cny-light); }
   .ag-cny27-frieze *, .ag-cny27-frieze *::before, .ag-cny27-frieze *::after {
     animation: none !important;
     transition: none !important;

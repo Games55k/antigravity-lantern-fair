@@ -19,7 +19,7 @@
 - [scene.py](scene.py) 调用项目 [art](../art/) 下的 Blender 模型，导出网格和角色的关键姿势。[town.py](town.py) 为短片搭建了对岸街区和塔楼。
 - [Direction.swift](Direction.swift) 控制摄影机、对焦和角色动作。[Effects.swift](Effects.swift) 计算蒸汽、天灯、纸屑和火星的轨迹。[Type.swift](Type.swift) 用系统字体排印中文字幕。
 - [main.swift](main.swift) 与 [Light.metal](Light.metal) 离屏渲染。静态网格在支持硬件光线追踪的设备上烘焙环境光遮蔽。水面倒影来自镜像几何，后期加入景深与泛光。三次快门内采样合成每一帧 3D 画面。
-- [product.mjs](product.mjs) 通过 Playwright 运行 [本地预览页](../preview/index.html) 和实际的插件绘制代码。模拟日期为 2027 年 2 月 6 日，牌匾显示「新春大吉」。模型名、输入和用量均为演示数据。录制不连接 Antigravity，不读取会话。切换主题时对同一时刻的深浅两版做渐变擦拭。
+- [product.mjs](product.mjs) 通过 Playwright 运行 [本地预览页](../preview/index.html) 和实际的插件绘制代码。重新录制时固定为北京时间 2027 年 2 月 6 日 20:00，显示戌时夜市和「新春大吉」牌匾。模型名、输入和用量均为演示数据。录制不连接 Antigravity，不读取会话。切换主题时对同一时刻的深浅两版做渐变擦拭。
 - [score.py](score.py) 合成原创器乐曲《桥上月》和环境音。速度为每分钟 96 拍，共 16 小节，输出 48 kHz 双声道 WAV。
 
 ## 重新生成

@@ -19,6 +19,7 @@ const browser = await chromium.launch({ channel: process.env.FILM_BROWSER || 'ch
 try {
   const page = await browser.newPage({
     viewport: { width: 900, height: 200 }, deviceScaleFactor: 2, reducedMotion: 'no-preference',
+    timezoneId: 'Asia/Shanghai',
   });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -34,7 +35,7 @@ try {
 
   // Set the tablet to its lunar new year greeting. Keep timers and the Canvas
   // animation on the same clock, with one rAF per exported frame.
-  const day = Date.parse('2027-02-06T19:00:00+08:00');
+  const day = Date.parse('2027-02-06T20:00:00+08:00');
   await page.clock.install({ time: day });
   await page.clock.pauseAt(day + 1000);
   await page.addInitScript(() => {

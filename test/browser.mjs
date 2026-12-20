@@ -9,6 +9,158 @@ import {
 const { chromium } = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
+// Use the composited frame so the roof filters, canvas lamps and the painting
+// below the street all count. Ignore the light host background and gray shadows.
+async function marketLights(page, street) {
+  const bounds = await street.boundingBox();
+  const png = await page.screenshot({ clip: { ...bounds, height: bounds.height + 36 } });
+  return page.evaluate(async data => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + data;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    function warmPixels(x, y, width, height) {
+      const pixels = ctx.getImageData(x, y, width, height).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] > 180 && pixels[i] - pixels[i + 2] > 65) count++;
+      }
+      return count;
+    }
+    // Separate samples on the 766px fixture prevent a bright sign or a
+    // single lit window from hiding the loss of a whole row of lanterns.
+    return {
+      gate: warmPixels(0, 0, 215, 54),
+      lanterns: warmPixels(260, 8, 245, 19),
+      stalls: warmPixels(260, 28, 245, 24),
+      teaHouse: warmPixels(632, 14, 126, 40),
+      painting: warmPixels(630, 57, 130, 34),
+    };
+  }, png.toString('base64'));
+}
+
+// Local watches are independent of Beijing festival dates and the host theme.
+async function checkMarketHours(markup) {
+  const page = await browser.newPage({
+    viewport: { width: 900, height: 400 }, timezoneId: 'America/Los_Angeles', reducedMotion: 'reduce',
+  });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(3500);
+  try {
+    const midnight = Date.parse('2027-02-06T00:00:00-08:00');
+    await page.clock.install({ time: midnight - 3604000 });
+    await page.clock.pauseAt(midnight - 3600300);
+    await page.setContent(markup);
+    assert.equal((await page.evaluate(buildInjectPayload().expression)).mounted, true);
+    const stage = page.locator('.ag-cny27-stage');
+    const street = page.locator('.ag-cny27-passage');
+    const house = page.locator('.ag-cny27-walkers');
+    const sign = page.locator('.ag-cny27-days');
+    const select = marketHour => page.evaluate(marketHour =>
+      window.__agCny27Voxel.syncConfig({ marketHour }), marketHour);
+    const hour = () => stage.getAttribute('data-hour');
+    const time = async ms => {
+      await page.clock.setSystemTime(midnight + ms);
+      await page.clock.runFor(620);
+    };
+    const busy = async (on, cancel = false) => {
+      await page.locator('[data-testid=input-cancel-button]').evaluate((stop, { on, cancel }) => {
+        if (cancel) stop.click();
+        stop.hidden = !on;
+        stop.previousElementSibling.hidden = on;
+      }, { on, cancel });
+      await page.clock.runFor(650);
+    };
+    const sameStreet = await street.elementHandle();
+    assert.equal(await hour(), 'hai');
+    assert.equal(await sign.getAttribute('data-value'), '新春大吉');
+    await page.clock.runFor(800);
+    assert.equal(await hour(), 'zi');
+    await time(0);
+    assert.equal(await hour(), 'zi');
+    await time(3600000);
+    assert.equal(await hour(), 'chou');
+    await page.locator('.ag-cny27-passage[data-open="3"]').waitFor({ state: 'attached' });
+
+    const watches = ['zi','chou','yin','mao','chen','si','wu','wei','shen','you','xu','hai'];
+    const lights = {};
+    const landscapes = new Set();
+    for (const [i, key] of watches.entries()) {
+      await select(key);
+      assert.equal(await hour(), key);
+      assert.equal(await street.getAttribute('data-stalls'), '3', key);
+      assert.equal(await street.getAttribute('data-open'), '3', key);
+      if (['zi', 'chou', 'yin', 'xu'].includes(key)) {
+        assert.equal(await street.getAttribute('data-shoppers'), key === 'xu' ? '2' : '1', key);
+        lights[key] = await marketLights(page, street);
+      }
+      assert.ok((await sign.getAttribute('data-value')).startsWith('子丑寅卯辰巳午未申酉戌亥'[i]));
+      landscapes.add(await page.locator('.ag-cny27-horizon').evaluate(c => c.toDataURL()));
+    }
+    for (const [area, evening] of Object.entries(lights.xu)) {
+      assert.ok(evening > 100, `Missing evening illumination in ${area}`);
+      for (const key of ['zi', 'chou', 'yin']) {
+        assert.ok(lights[key][area] >= evening * .45,
+          `${key} lost warm light in ${area}: ${lights[key][area]} pixels vs ${evening} at dusk`);
+      }
+    }
+    assert.ok(landscapes.size >= 9, 'Expected changing daylight, stars and first light');
+    assert.ok(await sameStreet.evaluate(n => n.isConnected), 'The hour switch must not remount the street');
+    await time(12 * 3600000);
+    assert.equal(await hour(), 'hai', 'The fixed watch must stay pinned');
+    await select('auto');
+    assert.equal(await hour(), 'wu');
+    assert.equal(await street.getAttribute('data-open'), '3');
+    await select('zi');
+    assert.equal(await street.getAttribute('data-region'), 'inside');
+    await page.evaluate(() => window.__agCny27Voxel.syncConfig({ fireworksEnabled: false }));
+    await busy(true);
+    await busy(false);
+    await page.clock.runFor(2500);
+    assert.equal(await house.getAttribute('data-keep'), 'true', 'Keep a steady lamp even without fireworks');
+    await page.locator('[role=combobox]').dispatchEvent('input');
+    assert.equal(await house.getAttribute('data-keep'), 'false');
+    await busy(true);
+    await busy(false, true);
+    assert.equal(await house.getAttribute('data-keep'), 'false', 'Cancellation must not leave a signal');
+
+    // Chromium delivers the media event outside Playwright's virtual clock.
+    await page.evaluate(() => {
+      window.motionResumed = new Promise(resolve =>
+        matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => resolve(), { once: true }));
+    });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => window.motionResumed);
+    await page.clock.runFor(400);
+    await busy(true);
+    await page.clock.runFor(2600);
+    assert.equal(await street.getAttribute('data-region'), 'bridge', 'Night watch leaves the tea house');
+    await busy(false);
+    assert.equal(await house.getAttribute('data-keep'), 'true');
+    await select('mao');
+    await page.clock.runFor(1650);
+    assert.equal(await street.getAttribute('data-open'), '3');
+    assert.equal(await street.getAttribute('data-region'), 'bridge', 'Do not reset the journey');
+    assert.equal(await house.getAttribute('data-keep'), 'false');
+    await select('xu');
+    await page.clock.runFor(200);
+    await select('chou');
+    await page.clock.runFor(1700);
+    assert.equal(await hour(), 'chou', 'Interrupted transitions must land on the latest watch');
+    assert.equal(await street.getAttribute('data-open'), '3');
+    assert.equal(await street.getAttribute('data-shoppers'), '1');
+    await page.evaluate(TEARDOWN_EXPRESSION);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 // Drive a full crossing on a separate clock. Keep the real-time tests below
 // independent of frame rate and catch even a brief transition at the doorway.
 async function checkJourney(markup, expression) {
@@ -259,7 +411,8 @@ try {
   const markup = await page.content();
   assert.equal(baseline[1].width, 766);
   assert.equal(baseline[1].height, 80);
-  const { expression } = buildInjectPayload({}, { contextPct: 14.2 });
+  // The original crowd, procession and firework checks need a fully open street.
+  const { expression } = buildInjectPayload({ marketHour: 'xu' }, { contextPct: 14.2 });
   assert.equal(await page.evaluate(READ_ACTIVE_CONV_EXPRESSION), 'current');
   assert.equal((await page.evaluate(expression)).mounted, true);
   assert.deepEqual(await geometry(), baseline);
@@ -270,7 +423,7 @@ try {
   const passage = card.locator('canvas.ag-cny27-passage');
   assert.equal((await passage.boundingBox()).width, (await frieze.boundingBox()).width);
   assert.equal(await passage.evaluate(n => getComputedStyle(n).pointerEvents), 'none');
-  assert.equal(await parade.evaluate(async node => {
+  assert.equal(await parade.locator('.ag-cny27-roofs').evaluate(async node => {
     const image = new Image();
     image.src = getComputedStyle(node).backgroundImage.slice(5, -2);
     await image.decode();
@@ -530,8 +683,9 @@ try {
   assert.deepEqual(await shellPaint(), nativePaint);
   assert.equal(await page.locator('.ag-cny27-stage, .ag-cny27-frieze, [data-ag-cny27-card], [data-ag-cny27-owned]').count(), 0);
   assert.deepEqual(errors, []);
+  await checkMarketHours(markup);
   await checkJourney(markup, expression);
-  console.log('PASS: host geometry, shell, frieze, controls, dashboard, session changes, market activity, tea house journey, thinking, cancellation and teardown');
+  console.log('PASS: twelve watches, warm market lights, tea-house lamp, host geometry, shell, frieze, controls, dashboard, session changes, market activity, tea house journey, thinking, cancellation and teardown');
 } finally {
   await browser.close();
 }

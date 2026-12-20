@@ -712,6 +712,7 @@
     set = {
       warm: radial(64, [[0, 'rgba(255,237,148,1)'], [.37, 'rgba(255,139,38,.57)'], [1, 'rgba(255,96,6,0)']]),
       steam: radial(32, [[0, 'rgba(255,239,202,1)'], [1, 'rgba(253,227,190,0)']]),
+      steamShade: radial(32, [[0, 'rgba(164,98,55,.6)'], [1, 'rgba(164,98,55,0)']]),
       orange: radial(64, [[0, 'rgba(255,119,12,1)'], [1, 'rgba(255,119,12,0)']]),
       fire: radial(64, [[0, 'rgba(255,134,30,1)'], [1, 'rgba(255,122,22,0)']]),
       gold: radial(48, [[0, 'rgba(255,244,157,1)'], [.45, 'rgba(255,191,40,.62)'], [1, 'rgba(255,191,40,0)']]),
@@ -920,11 +921,19 @@
 
   // The rear street keeps its own time on the shared animation clock. A
   // customer can finish an errand while the main lantern bearer is at rest.
-  function createBazaar(canvas, walkers, glow, repaint, sprites) {
+  function createBazaar(canvas, walkers, glow, repaint, sprites, sky) {
     const stalls = new Image(), vendors = new Image(), shoppers = new Image();
     let seconds = 0, bustle = 0, energy = 0, busyFor = 0, span = 0, booths = [], scale = 1;
     const clamp = v => Math.max(0, Math.min(1, v));
     const smooth = v => clamp(v)**2 * (3-2*clamp(v));
+    // The street stays open. Thin the crowd gradually, keeping the vendors
+    // and one late shopper in the scene even at the quietest hour.
+    const arrival = [.15, .46, .55, .67];
+    const crowd = arrival.map(level => Number(sky.crowd >= level));
+    function schedule(dt) {
+      const fade = (value, present) => clamp(value + (present ? 1 : -1)*dt*3);
+      for (let i = 0; i < arrival.length; i++) crowd[i] = fade(crowd[i], sky.crowd >= arrival[i]);
+    }
     const people = [
       // The basket carrier browses the flowers. The child runs to the candy cart.
       { image: shoppers, row: 0, size: .82, speed: 10, x: .34, way: [.72,.88,.39,.12], y: 51.1 },
@@ -984,8 +993,8 @@
     function steam(g) {
       // Faint warm plumes unfurl independently and disperse above the baskets.
       const drift = 2 + 1.8 * Math.sin(seconds * 1.14);
-      const liftY = 14 + 4 * energy;
-      const baseA = .18 + .11 * energy;
+      const liftY = 11 + 7 * sky.steam + 3 * energy;
+      const baseA = (.25 + .08 * energy) * sky.steam;
       const prev = g.globalAlpha;
       for (let i = 0; i < 3; i++) {
         const age = (bustle * .29 + i / 3) % 1;
@@ -996,6 +1005,8 @@
           const y = 20.4 - t * liftY;
           const r = 1.9 + t * 3.3;
           g.globalAlpha = prev * (Math.sin(Math.PI * t) ** .7) * baseA * (1 - j / 8);
+          // A warm edge keeps the plume legible against light parchment.
+          g.drawImage(sprites.steamShade, x - r + 1.2, y - r + .6, r * 2, r * 2);
           g.drawImage(sprites.steam, x - r, y - r, r * 2, r * 2);
         }
       }
@@ -1014,7 +1025,7 @@
       };
       if (index !== 1) drawLayer(0);
       const interest = guests.reduce((v,p) => Math.max(v,
-        p.opacity * smooth(1-Math.abs(p.x*span-x)/23)), 0);
+        p.visible * smooth(1-Math.abs(p.x*span-x)/23)), 0);
       const phase = bustle * [1.16,.89,.75][index] + index*2.45;
       const lift = smooth(.32 - .42*Math.cos(phase) + .34*interest + .12*energy);
       const frame = Math.round(11*lift);
@@ -1022,7 +1033,7 @@
       const anchor = [26,28,34][index];
       g.drawImage(vendors,frame*96,index*112,96,112,anchor-10*size,35.5-25*size,24*size,28*size);
       drawLayer(1);
-      const wick = .4 + .12*Math.sin(phase*2.3) + .18*energy;
+      const wick = (.4 + .12*Math.sin(phase*2.3) + .18*energy)*sky.lamps;
       if (!index) {
         steam(g);
         glow(g,15.8,22,8,wick);
@@ -1040,7 +1051,7 @@
       const frame = p.walking ? Math.round(p.covered*16/(14.55*size))%16 : Math.round(15*p.face);
       // Keep the front lantern readable even when the traffic crosses it.
       const prev = g.globalAlpha;
-      g.globalAlpha = prev * p.opacity*(1-.35*smooth(1-Math.abs(bearer-x)/15));
+      g.globalAlpha = prev * p.visible*(1-.35*smooth(1-Math.abs(bearer-x)/15));
       g.fillStyle = '#37170885';
       g.beginPath();
       g.ellipse(x,y,4.5*size,.85*size,0,0,Math.PI*2);
@@ -1057,6 +1068,7 @@
     vendors.src = '/src/runtime/vendors.webp';
     shoppers.src = '/src/runtime/shoppers.webp';
     return {
+      schedule, crowd,
       get time() { return seconds; },
       get energy() { return energy; },
       counter(g) {
@@ -1064,12 +1076,13 @@
         if (stalls.naturalWidth) g.drawImage(stalls,256,0,256,160,115,18,64,40);
       },
       tick(dt, busy) {
-        seconds += dt;
+        const stroll = dt * sky.tempo;
+        seconds += stroll;
         busyFor = busy ? busyFor+dt : 0;
         energy = clamp(energy + dt*(busy ? .72 : -.47));
-        bustle += dt*(1+energy*.9);
+        bustle += stroll * (1 + energy*.9);
         if (span < 85) return;
-        for (const p of people) walk(p,dt,busy);
+        for (const p of people) walk(p,stroll,busy);
       },
       paint(g, width, bearer) {
         if (span !== width) arrange(width);
@@ -1077,12 +1090,15 @@
         const limit = span >= 190 ? 4 : span >= 124 ? 2 : span >= 85 ? 1 : 0;
         guests.length = 0;
         for (let i = 0; i < limit; i++) {
-          if (people[i].opacity > 0) guests.push(people[i]);
+          const p = people[i];
+          p.visible = p.opacity*crowd[i];
+          if (p.visible > 0) guests.push(p);
         }
         if (guests.length > 1) guests.sort((a,b) => a.y-b.y);
         count('stalls',booths.length);
         count('shoppers',guests.length);
-        for (const booth of booths) stand(g, booth, guests);
+        count('open',booths.length);
+        for (const booth of booths) stand(g,booth,guests);
         for (const p of guests) customer(g,p,bearer);
       },
       destroy() { stalls.onload = vendors.onload = shoppers.onload = null; }
@@ -1092,7 +1108,7 @@
   // The lotus lamp and the market share a single, frame-limited clock.
   // The far rail is part of the street. The near rail, rendered from the
   // same camera, goes on last so the walkers pass behind individual posts.
-  function createWalkers(bridge, tower, passage, motion, sprites) {
+  function createWalkers(bridge, tower, passage, motion, sprites, sky) {
     const doc = bridge.ownerDocument;
     const sheet = new Image();
     const east = bridge.getContext('2d'), west = tower.getContext('2d');
@@ -1130,8 +1146,17 @@
     const props = new Image();
     const join = 20, steps = 159, departure = 215;
     let layout, laneCache = null, road = 0, direction = 1, stride = 0;
-    let stop = 'turn', clock = 0;
+    let stop = 'turn', clock = 0, departed = false;
     const offering = 1.85, turnTime = .78;
+
+    // Before the first journey, the night watch starts behind the tea-house
+    // doors. Once walking, keep the same road position across changes of hour.
+    function placeBearer() {
+      if (departed || !layout || layout.hidden) return;
+      stop = sky.quiet ? 'inside' : 'turn';
+      road = sky.quiet ? layout.length + steps - join : 0;
+      clock = sky.quiet ? 2.46 : 0;
+    }
 
     function rebuildLaneCache() {
       laneCache = null;
@@ -1224,6 +1249,7 @@
         road < layout.length ? road / layout.length * length : length + road - layout.length;
       const pk = Math.min(2, root.devicePixelRatio || 1);
       layout = { start, end, a, b, length, scale, width, pk };
+      placeBearer();
       passage.width = Math.max(1, Math.round(width * pk));
       passage.height = Math.round(56 * pk);
       street?.setTransform(pk, 0, 0, pk, 0, 0);
@@ -1280,28 +1306,27 @@
         g.drawImage(wireCanvas, -16, 0, wireW, wireH);
         const bt = bazaar.time * 1.55;
         const be = bazaar.energy;
-        const swayAmp = .036 + .045 * be;
+        const swayAmp = .036 * sky.tempo + .045 * be;
         const reduced = motion.matches;
         for (let idx = 0; idx < lamps.length; idx++) {
           const item = lamps[idx];
-          const near = Math.max(0, 1 - Math.abs(lightX - item.at) / 37);
+          // The lantern bearer adds a moving highlight to the steady firelight.
+          const near = ease(1 - Math.abs(lightX - item.at) / 46) * (.22 + .78*pace);
+          const lit = lanternLight(sky, item.at / span);
           const angle = reduced ? 0 :
             swayAmp * Math.sin(bt + item.i * .65) + pace * near * .09 * direction;
           g.save();
           g.translate(item.at, item.y);
           if (angle) g.rotate(angle);
           g.scale(item.size, item.size);
-          if (item.fish) {
-            glow(g, 0, 10, 18, .20 + near * .55 + .14 * be);
-            g.drawImage(props, 80 * 4, 0, 48 * 4, 24 * 4, -24, -2, 48, 24);
-            glow(g, 0, 10, 8, .14 + near * .48);
-          } else {
-            glow(g, 0, 7, 12, .20 + near * .55 + .14 * be);
-            g.drawImage(props, (item.red ? 32 : 56) * 4, 0, 24 * 4, 20 * 4, -12, -2, 24, 20);
-            glow(g, 0, 7, 5, .14 + near * .48);
-          }
+          const w = item.fish ? 48 : 24, h = item.fish ? 24 : 20;
+          const sx = (item.fish ? 80 : item.red ? 32 : 56)*4;
+          const y = item.fish ? 10 : 7;
+          glow(g, 0, y, item.fish ? 18 : 12, (.29 + .11*be)*lit + .58*near);
+          g.drawImage(props, sx, 0, w*4, h*4, -w/2, -2, w, h);
+          glow(g, 0, y, item.fish ? 8 : 5, .2*lit + near*.56);
           g.restore();
-          blitOval(g, sprites.warm, item.at, 53, 16, 3.84, .12 + near * .28);
+          blitOval(g, sprites.warm, item.at, 53, 16, 3.84, .15*lit + near*.36);
         }
       }
       if (lightX > -12 && lightX < span + 12) {
@@ -1330,6 +1355,23 @@
         glow(east,164,39,14,.10*open+.21*occupied);
         glow(east,162,51,10,.32*open);
       }
+    }
+
+    function teaHouse() {
+      tag(bridge,'keep',String(sky.keep > sky.late*.5));
+      if (!sky.late) return;
+      const light = Math.max(sky.keep, sky.late*welcome);
+      // A single warm shade under the eaves and a pool of light on the
+      // steps linger after the traveller stops, even with motion reduced.
+      glow(east,170,33,18,.48*light);
+      if (props.naturalWidth) {
+        east.globalAlpha = light;
+        east.drawImage(props, 56*4,0,24*4,20*4,161,26.7,18,15);
+        east.globalAlpha = 1;
+      }
+      blit(east,sprites.gold,170,33.5,4.5,.74*light);
+      blitOval(east,sprites.warm,165,51.5,18,4,.64*light);
+      blitOval(east,sprites.gold,164,40,5,12,.45*light);
     }
 
     function traveller(drawMid) {
@@ -1387,7 +1429,7 @@
     // Spread the welcome over a few beats. Only an actual encounter changes
     // the pose: a long answer at the tea house never wakes the west stall.
     function updateBanks(dt) {
-      elapsed += dt;
+      elapsed += dt * sky.tempo;
       const compact = !layout || layout.hidden;
       const active = pace > .05 && !passage.hasAttribute('data-obstructed');
       const x = compact ? position(compactVisitor).x : join + road-layout.length;
@@ -1422,7 +1464,7 @@
         const passing = active && (compact || stop === 'walk') && gap < 31 &&
           v.path % legLength < crossingLength && (x < 145 || v.courtesy > 0);
         v.courtesy = toward(v.courtesy, passing ? 1 : 0, dt*(passing ? 1.58 : 1.22));
-        if (!v.courtesy) v.path = (v.path + dt*(8.2+5.7*pace)) % (2*legLength);
+        if (!v.courtesy) v.path = (v.path + dt*(8.2*sky.tempo+5.7*pace)) % (2*legLength);
       }
     }
 
@@ -1453,25 +1495,33 @@
       const lift = Math.max(ease(greeting*1.7), .42+.38*Math.sin(1.36*elapsed));
       const jade = Math.max(ease((greeting-.21)*1.45), .21+.2*Math.sin(.97*elapsed-1));
       const bow = Math.max(ease((greeting-.37)*1.6), .12+.12*Math.sin(1.63*elapsed+1));
+      const attendance = bazaar.crowd;
+      west.globalAlpha = attendance[0];
       neighbor(west,2,lift,146.9,50.4,.76);
       bazaar.counter(west);
-      glow(west,151.3+1.9*lift,43.83-5.3*lift,7,.35+lift*.45);
+      glow(west,151.3+1.9*lift,43.83-5.3*lift,7,(.35+lift*.45)*sky.lamps);
+      west.globalAlpha = attendance[2];
       neighbor(west,1,bow,158,54.2,.86);
+      west.globalAlpha = attendance[1];
       neighbor(west,0,jade,137,54.4,.9);
-      tag(tower,'greeting',String(greeting > .25));
+      tag(tower,'greeting',String(greeting > .25 && attendance[0] > .5));
 
       // The scholar steps out of the near lane and follows the lamp.
       const near = compact ? greeting : ease(1-Math.abs(road-19)/28)*pace;
       const turn = compact ? greeting : ease((road-7)/24);
+      west.globalAlpha = attendance[0];
       person(west,{x:compact ? 217 : 234, y:53.35-2.9*near, size:.96,
         row:8, frame:Math.round(15*(1-turn))});
+      west.globalAlpha = 1;
       if (compact) person(west,{x:232,y:54.2,size:.94,row:9,frame:Math.round(15*greeting)});
     }
 
     function riverbank() {
       // Leave the animal in front of its keeper, behind the lamp bearer.
       const beckon = Math.max(.21+.19*Math.sin(elapsed*1.49+.9),ease(approach));
+      east.globalAlpha = bazaar.crowd[0];
       neighbor(east,3,beckon,46.5,53.55,.96);
+      east.globalAlpha = 1;
       if (ram.naturalWidth) {
         const x = 33-4.1*approach;
         const walking = approach > 0 && approach < 1;
@@ -1485,7 +1535,9 @@
           nod > .35 || stop === 'offer' ? 'curious' : 'rest');
       }
       // A guest by the tea counter turns to acknowledge the new arrival.
+      east.globalAlpha = bazaar.crowd[2];
       neighbor(east,5,.1+.1*Math.sin(elapsed*.92)+.8*welcome,208,54.3,.94,true);
+      east.globalAlpha = 1;
     }
 
     // Independent round trips between the plum and the tea house. The
@@ -1552,11 +1604,14 @@
           stop === 'exit' ? ease(clock/.43) :
           direction > 0 && layout && !layout.hidden ? ease((road-layout.length+join-148)/11) : 0;
         if (!crossing) doors(open, stop === 'inside' ? 1 : 0);
+        teaHouse();
         riverbank();
         crowd.length = 0;
         let yielding = false;
         for (let i = 0; i < visitors.length; i++) {
+          if (!bazaar.crowd[i]) continue;
           const v = position(visitors[i]);
+          v.opacity = bazaar.crowd[i];
           if (v.courtesy > .25) yielding = true;
           crowd.push(v);
         }
@@ -1567,6 +1622,7 @@
         let light;
         for (let i = 0; i < crowd.length; i++) {
           const v = crowd[i];
+          east.globalAlpha = v.opacity ?? 1;
           if (v.courtesy && neighbors.naturalWidth) {
             const jade = v.row < 6;
             neighbor(east,jade ? 4 : 5,ease(v.courtesy),v.x,v.y,v.size,jade !== v.back);
@@ -1575,6 +1631,7 @@
             if (carried) light = carried;
           }
         }
+        east.globalAlpha = 1;
         east.drawImage(sheet, 0, 1536, 576, 128, 0, 24, 144, 32);
         if (crossing) doors(open, bearer?.doorway || 0);
         // The rail catches the warm pool from the moving lantern.
@@ -1599,7 +1656,7 @@
       if (westVisible) lanternStall(compact);
     }
 
-    const bazaar = createBazaar(passage, sheet, glow, paint, sprites);
+    const bazaar = createBazaar(passage, sheet, glow, paint, sprites, sky);
     sheet.onload = () => {
       ready = Boolean(east && west && street);
       paint();
@@ -1614,10 +1671,21 @@
       resize,
       paint,
       draw(state, dt) {
-        // Resize and image load already paint a still frame. Leave it intact
-        // across host state updates when animation is disabled.
-        if (!ready || motion.matches) return;
+        bazaar.schedule(motion.matches ? 1 : dt);
+        if (!ready) return;
+        placeBearer();
+        if (motion.matches) {
+          pace = 0;
+          // Finish a crossing instead of freezing astride the tea threshold.
+          if (stop === 'enter' || stop === 'exit') {
+            stop = 'inside';
+            clock = 0;
+          }
+          paint();
+          return;
+        }
         const busy = state === 'thinking';
+        if (busy && layout && !layout.hidden) departed = true;
         if (layout && !layout.hidden && !passage.hasAttribute('data-obstructed')) {
           bazaar.tick(dt,busy);
         }
@@ -1634,7 +1702,239 @@
     };
   }
 
-  function createProcession(canvas, motion, embers, garland, walkers, sprites) {
+  // Each two-hour watch is centred on an even hour. Only the festival
+  // countdown uses Beijing time. The street keeps the viewer's civil time.
+  const WATCHES = ['zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai'];
+  const TABLETS = ['子夜留灯', '丑时更深', '寅时将晓', '卯时初市', '辰时朝食', '巳时花市',
+    '午时正阳', '未时茶香', '申时斜照', '酉时掌灯', '戌时夜市', '亥时归家'];
+  const unit = x => Math.max(0, Math.min(1, x));
+  const smooth = t => t * t * (3 - 2 * t);
+  const mix = (a, b, t) => a + (b - a) * t;
+  // Both rows kindle from left to right at sunset. Keep the red paper
+  // and a warm wick visible throughout the day and after midnight.
+  function lanternLight(sky, position) {
+    const wave = smooth(unit((sky.lamps - .25 - position * .48) / .27));
+    return mix(sky.lamps, .25 + .75 * wave, sky.dusk);
+  }
+  function marketLight(hour) {
+    const rise = (a, b) => smooth(unit((hour - a) / (b - a)));
+    const between = (a, b, c, d) => rise(a, b) - rise(c, d);
+    const night = 1 - between(4.65, 6, 18, 19.8);
+    const late = 1 - between(4.4, 6, 21.1, 23);
+    const sun = unit((hour - 5.5) / 13.25);
+    return {
+      night, late,
+      stars: between(.1, 1.8, 2.6, 4.75),
+      firstLight: between(2.7, 4.85, 5, 6.25),
+      dawn: between(4.5, 5.8, 6.2, 11.5),
+      dusk: between(12.5, 18.15, 18.5, 20.2),
+      sunX: .119 + sun * .084,
+      sunY: .72 - .44 * Math.sin(sun * Math.PI),
+      lamps: 1 - .75 * between(5, 6.75, 17.15, 18.85) - .09 * late,
+      crowd: .27 + .55 * between(5.25, 8, 21, 22.95) + .18 * between(17, 19, 21, 22.25),
+      tempo: 1 - .38 * late,
+      steam: .84 + .41 * between(5, 5.8, 8, 10),
+    };
+  }
+
+  // A daylight scroll in front of the original moon painting. The canvas
+  // is repainted only on resize, a new minute, or a manual change of watch.
+  // Positions share the foreground lanterns' coordinate system.
+  function paintHorizon(canvas, sky) {
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    const w = canvas.width, h = canvas.height;
+    g.clearRect(0, 0, w, h);
+    const { night, late, dawn, dusk } = sky;
+    const tone = (noon, morning, evening) => {
+      const channels = [16, 8, 0].map(shift => {
+        const base = (noon >> shift) & 255;
+        return Math.round(base + dawn * (((morning >> shift) & 255) - base) +
+          dusk * (((evening >> shift) & 255) - base));
+      });
+      return 'rgb(' + channels.join(',') + ')';
+    };
+    if (night < 1) {
+      const top = tone(0x659db4, 0xba8f98, 0xa54f53);
+      const haze = tone(0xfff1cc, 0xffdc9e, 0xffb04e);
+      const ink = tone(0x265064, 0x75495b, 0x673141);
+      const wash = g.createLinearGradient(0, 0, 0, h * .84);
+      wash.addColorStop(0, top);
+      wash.addColorStop(.69, tone(0xc5dfda, 0xffc993, 0xfa8145));
+      wash.addColorStop(1, haze);
+      g.fillStyle = wash;
+      g.fillRect(0, 0, w, h);
+      const x = sky.sunX * w, y = sky.sunY * h, r = h * (.16 + .09 * (dawn + dusk));
+      const halo = g.createRadialGradient(x, y, 0, x, y, r * 3.8);
+      halo.addColorStop(0, '#fffcd6');
+      halo.addColorStop(.42, '#ffe29078');
+      halo.addColorStop(1, '#ffdc8d00');
+      g.fillStyle = halo;
+      g.fillRect(0, 0, w, h);
+      g.globalAlpha = unit(1 - night * 2);
+      g.fillStyle = '#ffffdf';
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+
+      // Fine ribbons of cloud and three receding, broken ink ridges.
+      for (let i = 0; i < 13; i++) {
+        const u = (i * .382) % 1;
+        g.globalAlpha = .22 + .28 * (i % 3) / 2;
+        g.beginPath();
+        g.ellipse(w * u * .65, h * (.1 + (i * .137) % .5),
+          w * (.024 + (i % 5) * .008), h * (.006 + .003 * (i % 4)), -.02, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.fillStyle = ink;
+      for (let row = 0; row < 3; row++) {
+        const base = h * (.58 + row * .21);
+        g.globalAlpha = .34 + row * .17;
+        g.beginPath();
+        g.moveTo(0, h);
+        for (let i = 0; i <= w; i += 2) {
+          const u = i / h + 1.02 * row;
+          const ridge = .11 * Math.sin(4.2*u) + .047 * Math.cos(10*u) +
+            .016 * Math.sin(29*u) + .014 * Math.cos(71*u) + .01 * Math.sin(143*u);
+          g.lineTo(i, base + h * ridge);
+        }
+        g.lineTo(w, h);
+        g.fill();
+        if (row === 0) {
+          // Pagoda on the far bank, beyond the traveller's path.
+          g.save();
+          g.translate(w * .254, h * .72);
+          g.scale(h, h);
+          g.globalAlpha = .87;
+          g.fillRect(-.008, -.62, .016, .63);
+          for (let j = 0; j < 5; j++) {
+            const b = -.025 - .103*j, a = .175 - .015*j;
+            g.fillRect(-a*.57, b, a*1.14, .115);
+            g.beginPath();
+            g.moveTo(-a, b - .038);
+            g.quadraticCurveTo(-a*.73, b + .015, 0, b - .118);
+            g.quadraticCurveTo(a*.73, b + .015, a, b - .038);
+            g.quadraticCurveTo(0, b + .052, -a, b - .038);
+            g.fill();
+            g.fillStyle = haze;
+            for (let k = -1; k <= 1; k++) g.fillRect(k*a*.32 - .009, b+.032, .018, .04);
+            g.fillStyle = ink;
+          }
+          g.restore();
+        }
+        if (row < 2) {
+          const mist = g.createLinearGradient(0, base - .07*h, 0, base + .18*h);
+          mist.addColorStop(0, 'rgba(255,239,194,0)');
+          mist.addColorStop(1, haze);
+          g.globalAlpha = .5 + .28 * dawn;
+          g.fillStyle = mist;
+          g.fillRect(0, base - .07*h, w, h);
+          g.fillStyle = ink;
+        }
+      }
+    }
+    g.globalAlpha = 1;
+    // The moon remains visible through the last watch. The first light
+    // before sunrise warms the valley before it reaches the roofs.
+    if (night > 0) {
+      g.globalAlpha = night;
+      g.globalCompositeOperation = 'destination-out';
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, w, h);
+      g.globalCompositeOperation = 'source-over';
+      if (sky.firstLight) {
+        const glow = g.createLinearGradient(0, 0, 0, h);
+        glow.addColorStop(0, '#a974b438');
+        glow.addColorStop(.75, '#ff9b6fce');
+        glow.addColorStop(1, '#845d9344');
+        g.globalAlpha = sky.firstLight * night;
+        g.fillStyle = glow;
+        g.fillRect(0, 0, w, h);
+      }
+      if (sky.stars) {
+        g.fillStyle = '#ecfaff';
+        for (let i = 1; i <= 46; i++) {
+          const x = (i * .618 % 1) * .55 * w;
+          const y = (i * .271 % 1) * .66 * h;
+          const r = i % 6 ? .85 : 1.65;
+          g.globalAlpha = (.38 + .16 * (i % 4)) * sky.stars * night;
+          g.beginPath();
+          g.arc(x, y, r, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      g.globalAlpha = 1;
+    }
+  }
+
+  function createMarketClock(stage, frieze, horizon, motion) {
+    let minute = -1, selected, from, target, elapsed = 1, waiting = false;
+    const sky = {};
+    function paint() {
+      sky.keep = sky.late * (waiting ? 1 : .4);
+      const { late, night, dusk, dawn, lamps } = sky;
+      const daylight = 1 - night;
+      const amber = dusk + dawn * .6;
+      const tint = (brightness, saturation, shift) =>
+        'brightness(' + brightness.toFixed(3) + ') saturate(' + saturation.toFixed(3) +
+        ') hue-rotate(' + shift.toFixed(1) + 'deg)';
+      frieze.style.setProperty('--cny-light', lamps.toFixed(3));
+      frieze.style.setProperty('--cny-roof', tint(1 + daylight * .23, 1 + dusk * .16, -5 * amber));
+      stage.style.setProperty('--cny-city', tint(1 + daylight * .24,
+        1 - daylight * .48 + amber * .36, 6 * daylight - 9 * amber));
+      stage.style.setProperty('--cny-fair', tint(1 + daylight * .18,
+        1 - daylight * .49 + amber * .42, 7 * daylight - 9 * amber));
+      stage.style.setProperty('--cny-blue', String(late * (.2 + .18 * sky.stars - .16 * sky.firstLight)));
+      paintHorizon(horizon, sky);
+    }
+    function advance(dt) {
+      if (elapsed >= 1) return;
+      elapsed = motion.matches ? 1 : Math.min(1, elapsed + dt / .95);
+      const p = smooth(elapsed);
+      for (const key in target) sky[key] = mix(from[key], target[key], p);
+      paint();
+    }
+    function update(setting) {
+      const now = new Date();
+      const local = now.getHours() * 60 + now.getMinutes();
+      const manual = WATCHES.indexOf(setting);
+      const index = manual < 0 ? Math.floor((local + 60) / 120) % 12 : manual;
+      const nextMinute = manual < 0 ? local : manual * 120;
+      const changed = nextMinute !== minute || selected !== setting;
+      if (nextMinute !== minute) {
+        const animate = minute >= 0 && selected !== setting && !motion.matches;
+        minute = nextMinute;
+        sky.quiet = minute >= 22 * 60 || minute < 5 * 60;
+        if (!sky.quiet) waiting = false;
+        target = marketLight(minute / 60);
+        stage.dataset.hour = WATCHES[index];
+        elapsed = animate ? 0 : 1;
+        if (animate) {
+          from = { ...sky };
+        } else {
+          Object.assign(sky, target);
+          paint();
+        }
+      }
+      selected = setting;
+      return changed;
+    }
+    function leaveLamp(on) {
+      if (on === waiting) return false;
+      waiting = on;
+      sky.keep = sky.late * (on ? 1 : .4);
+      return true;
+    }
+    function resize(w, h) {
+      horizon.width = Math.max(1, Math.round(w * 2));
+      horizon.height = Math.max(1, Math.round(h * 2));
+      paintHorizon(horizon, sky);
+    }
+    return { sky, update, advance, leaveLamp, resize };
+  }
+
+  function createProcession(canvas, motion, embers, garland, walkers, sprites, clock) {
+    const sky = clock.sky;
     const doc = canvas.ownerDocument;
     const g = canvas.getContext('2d');
     const lamp = embers.getContext('2d');
@@ -1737,7 +2037,7 @@
 
     function fire(t, dt) {
       if (config.sparksEnabled !== false && !motion.matches) {
-        stream += dt * (10 + intensity*36);
+        stream += dt * (10 * sky.lamps + intensity*36) * (1 - sky.late);
         if (stream >= 1) {
           spray(Math.floor(stream), 1 + intensity*.35);
           stream %= 1;
@@ -1746,7 +2046,7 @@
       g.save();
       g.globalCompositeOperation = 'lighter';
       const pulse = Math.max(0, 1 - (t - bloom) * 1.6);
-      blit(g, sprites.fire, w - stall * .265, h * .46, h * .58, .16 + .09 * Math.sin(3*t) + pulse * .52);
+      blit(g, sprites.fire, w - stall * .265, h * .46, h * .58, (.16 + .09 * Math.sin(3*t)) * sky.lamps + pulse * .52);
       if (pulse) blit(g, sprites.fire, w - stall * .605, h * .65, h * .6, pulse * .72);
       if (sparks.length) {
         for (let b = 0; b < 8; b++) sparkBuckets[b].length = 0;
@@ -1800,8 +2100,10 @@
       for (let i = 0; i < lampPos.length; i++) {
         const p = lampPos[i];
         const shine = Math.max(0, 1 - Math.abs(p.u - lead) * 7);
-        const strength = Math.max(.78 + .05 * Math.sin(t * 2.55 + i), shine);
-        const tilt = .085 * Math.sin(t * 1.6 - i * .52) + shine * .15;
+        // At dusk the flame travels from the gate to the tea house.
+        const lit = lanternLight(sky, p.u);
+        const strength = Math.max(lit * (.84 + .06 * Math.sin(t * 2.55 + i)), shine);
+        const tilt = .085 * sky.tempo * Math.sin(t * 1.6 - i * .52) + shine * .15;
         g.save();
         g.translate(p.x, p.y);
         g.rotate(tilt);
@@ -1827,15 +2129,15 @@
 
     // A pair of distant swifts crosses the moon, then disappears among
     // the rooftops. The more frequent sky lanterns signal ongoing work.
-    function nightSky(t) {
+    function flight(t) {
       if (!count || motion.matches) return;
       const phase = (t + 1) % 14;
-      if (phase < 6) {
+      if (phase < 6 && sky.late < 1) {
         g.lineWidth = 1;
         g.strokeStyle = '#261613';
         for (let i = 0; i < 3; i++) {
           const u = phase / 6 - i * .071;
-          const a = .88 * Math.max(0, Math.min(1, u * 6, (1 - u) * 8));
+          const a = .88 * (1 - sky.late) * Math.max(0, Math.min(1, u * 6, (1 - u) * 8));
           if (a <= 0) continue;
           const x = (.048 + u * .23) * w;
           const y = (.61 - u * .35 + Math.sin(i * 4.45 + u) * .115) * h;
@@ -1848,12 +2150,12 @@
           g.stroke();
         }
       }
-      if (intensity) {
+      if (intensity && config.sparksEnabled !== false) {
         for (let i = 0; i < 4; i++) {
           const age = (t * .28 + i * .25) % 1;
           const x = (.255 + i * .062 + age * .045) * w;
           const y = h * (.97 - .96 * age);
-          const a = intensity * Math.sin(age * Math.PI);
+          const a = intensity * sky.lamps * Math.sin(age * Math.PI);
           blit(g, sprites.orange, x, y, 6, a * .88);
           g.globalAlpha = a;
           g.fillStyle = '#ff9936';
@@ -1879,7 +2181,7 @@
         return;
       }
       const celebrating = t - bloom;
-      const steady = config.sparksEnabled === false ? 0 : intensity ? 24 : 7;
+      const steady = config.sparksEnabled === false ? 0 : Math.round((intensity ? 24 : 7) * sky.lamps * (1 - sky.late));
       const burst = celebrating < 1.19 ? 52 : 0;
       const total = steady + burst;
       if (!total) {
@@ -1934,7 +2236,7 @@
       lamp.globalAlpha = 1;
     }
 
-    function draw(dt) {
+    function draw(dt, redrawStreet = true) {
       if (!g || !w || !h) return;
       // Integrate phase instead of multiplying absolute time by a speed
       // that changes mid-flight. Reversals pick up at the current brightness.
@@ -1945,12 +2247,13 @@
       if (lead < 1.09) lead += dt*(state === 'sending' ? 1.53 : .56);
       if (lead >= 1.09 && state === 'thinking' && !motion.matches) lead -= 1.18;
       g.clearRect(0, 0, w, h);
-      nightSky(time);
+      clock.advance(dt);
+      flight(time);
       canopy(time);
       fire(time, dt);
       lotus(time);
       garland.draw(dt, intensity);
-      walkers.draw(state, dt);
+      if (redrawStreet) walkers.draw(state, dt);
     }
     function frame(now) {
       request = requestAnimationFrame(frame);
@@ -1987,6 +2290,7 @@
     motion.addEventListener('change', sync);
     return {
       resize(width, height, marketWidth) {
+        clock.resize(width, height);
         walkers.resize();
         const dpr = Math.min(2, root.devicePixelRatio || 1);
         w = width;
@@ -2004,12 +2308,12 @@
       reveal() {
         walkers.paint();
       },
-      update(next, options) {
+      update(next, options, redrawStreet) {
         config = options;
         if (state !== next && (next === 'thinking' || next === 'sending') &&
           lead >= 1.09 && !motion.matches) lead = -.09;
         state = next;
-        if (motion.matches) draw(0);
+        if (motion.matches) draw(0, redrawStreet);
       },
       burst() {
         if (motion.matches || !visible || document.hidden) return;
@@ -2030,7 +2334,7 @@
 
   root.__agCny27VoxelFactory = function createLanternComposer(options = {}) {
     const doc = root.document;
-    const config = { enabled: true, lightWarmBackground: true, ...options.config };
+    const config = { enabled: true, lightWarmBackground: true, marketHour: 'auto', ...options.config };
     const motion = root.matchMedia('(prefers-reduced-motion: reduce)');
     const style = doc.createElement('style');
     style.id = STYLE_ID;
@@ -2042,6 +2346,7 @@
     let card, shell, stage, painting, stall, scene, resize, editor, footer, changes;
     let frieze, tablet, parade, garden, garland, passage, lastProbe = 0, lastWarmProbe = 0, scrollProbe;
     let panelRef = null, modelRef = null, nextTabletAt = 0;
+    let marketClock;
     let textRange = null, lastText = null, lastTextDims = '', lastMask = '', lastFilled = false;
     let levelKey = '', pendingDrop = null, fallbackCapacity = 0;
     let pct = options.initialContextPct || 0, fallback = pct, dashboard = null;
@@ -2055,7 +2360,7 @@
     const warmNodes = new Set();
     const warmGradNodes = new Set();
     const hoverMicroRows = new Set();
-    const litState = () => scene?.update(state, config);
+    const litState = (redrawStreet = false) => scene?.update(state, config, redrawStreet);
 
     function layer(parent, name, tag = 'div') {
       const node = doc.createElement(tag);
@@ -2064,7 +2369,7 @@
       return node;
     }
 
-    function createFrieze() {
+    function createFrieze(horizon) {
       // The painting clips at the corners. Its sibling is free to sit on the
       // outside edge, without participating in the host's flex layout.
       frieze = layer(card, 'frieze');
@@ -2072,29 +2377,38 @@
       frieze.setAttribute('aria-hidden', 'true');
       frieze.contentEditable = 'false';
       parade = layer(frieze, 'parade');
+      layer(parade, 'roofs');
       tablet = layer(parade, 'tablet');
       layer(tablet, 'days');
       garden = layer(frieze, 'garden');
+      layer(garden, 'roofs');
+      marketClock = createMarketClock(stage, frieze, horizon, motion);
+      marketClock.update(config.marketHour);
       passage = layer(frieze, 'passage', 'canvas');
       garland = createGarland(layer(garden, 'garland', 'canvas'), motion, config, sprites);
       const walkers = createWalkers(layer(garden, 'walkers', 'canvas'),
-        layer(parade, 'visitors', 'canvas'), passage, motion, sprites);
+        layer(parade, 'visitors', 'canvas'), passage, motion, sprites, marketClock.sky);
       return { embers: layer(parade, 'embers', 'canvas'), walkers };
     }
 
-    function updateTablet(force = false) {
+    function updateTime(force = false) {
       const now = Date.now();
-      if (!force && now < nextTabletAt) return;
+      const changed = marketClock.update(config.marketHour);
+      if (changed && motion.matches) litState(true);
+      if (!force && !changed && now < nextTabletAt) return;
       // Count civil days in China, including when a window stays open overnight.
       const day = 86400000;
       const bj = now + 8 * 3600000;
       const bjDay = Math.floor(bj / day);
       nextTabletAt = (bjDay + 1) * day - 8 * 3600000;
       const days = Date.UTC(2027, 1, 6) / day - bjDay;
-      const label = days > 0 ? String(days) : days === 0 ? '新春大吉' : '喜气洋洋';
+      // The automatic plaque returns to the current watch after Lantern Festival.
+      const festival = !WATCHES.includes(config.marketHour) && days >= -14;
+      const label = festival ? (days > 0 ? String(days) : days === 0 ? '新春大吉' : '喜气洋洋')
+        : TABLETS[WATCHES.indexOf(stage.dataset.hour)];
       if (tablet.firstElementChild.dataset.value === label) return;
       tablet.firstElementChild.dataset.value = label;
-      tablet.toggleAttribute('data-counting', days > 0);
+      tablet.toggleAttribute('data-counting', festival && days > 0);
     }
 
     const OBSTRUCT_SEL = 'p, pre, li, code, a, button, input, textarea, [role="button"], [role="menu"], [role="dialog"], [role="listbox"], [contenteditable="true"]';
@@ -2176,9 +2490,13 @@
       if (revealed) scene?.reveal();
     }
 
+    function setWaiting(value) {
+      if (marketClock?.leaveLamp(value) && motion.matches) litState(true);
+    }
     function transition(next, duration = 0) {
       if (!stage) return;
       clearTimeout(timer);
+      if (next === 'thinking' || next === 'sending') setWaiting(false);
       state = next;
       stage.dataset.state = next;
       stage.toggleAttribute('data-busy', next === 'thinking');
@@ -2267,7 +2585,7 @@
       const span = Math.round(w * .64);
       const height = Math.min(cut, 82, Math.round(span / 2.8));
       const width = Math.min(span, Math.round(height * (span < 295 ? 3.55 : 10.9)), 520);
-      const marketWidth = width < 295 ? width : Math.round(width * .355);
+      const marketWidth = Math.round(width * (width < 295 ? .68 : .355));
       // New chats have a workspace selector inside the shell, above the
       // card. Rise by the actual in-flow header height, never by popup size.
       const above = shell ? (box.top-shell.getBoundingClientRect().top)*h/box.height : 0;
@@ -2329,7 +2647,11 @@
           finish = 0;
           if (!card?.isConnected || stopVisible() || state !== 'thinking') return;
           transition('idle');
-          if (!cancelled && !doc.hidden) celebrate();
+          // A stopped generation is not necessarily a successful task. At
+          // closing time leave a visible cue even after a background return.
+          const quiet = marketClock.sky.quiet;
+          setWaiting(!cancelled && quiet);
+          if (!cancelled && !doc.hidden && !quiet) celebrate();
           cancelled = false;
         }, 380);
       }
@@ -2352,6 +2674,7 @@
       lastTextDims = lastMask = '';
       lastFilled = false;
       nextTabletAt = 0;
+      marketClock = null;
       levelKey = '';
       pendingDrop = null;
       card = stage = painting = stall = scene = resize = changes = editor = footer = null;
@@ -2392,9 +2715,11 @@
       painting = layer(stage, 'painting');
       layer(painting, 'sky');
       layer(painting, 'eaves');
+      const horizon = layer(painting, 'horizon', 'canvas');
       stall = layer(painting, 'market');
-      const { embers, walkers } = createFrieze();
-      scene = createProcession(layer(painting, 'sparks', 'canvas'), motion, embers, garland, walkers, sprites);
+      const { embers, walkers } = createFrieze(horizon);
+      scene = createProcession(layer(painting, 'sparks', 'canvas'), motion, embers, garland, walkers, sprites, marketClock);
+      litState();
       layer(stage, 'rail');
       resize = new ResizeObserver(fit);
       resize.observe(stage);
@@ -2920,7 +3245,7 @@
       }
       readLevel(reset);
       fit();
-      updateTablet(reset);
+      updateTime(reset);
       if (reset || (full && performance.now() - lastProbe > 350)) checkClearance();
       observeThinking();
     }
@@ -2937,7 +3262,7 @@
       }
       syncTheme(false);
       readLevel(false);
-      updateTablet(false);
+      updateTime(false);
       observeThinking();
       if (performance.now() - lastProbe > 2000) checkClearance();
     }
@@ -2968,7 +3293,9 @@
       if (button && !button.disabled) send();
     }
     function onInput(event) {
-      if (card?.contains(event.target)) updateText();
+      if (!card?.contains(event.target)) return;
+      if (editor?.contains(event.target)) setWaiting(false);
+      updateText();
     }
     function onScroll() {
       if (doc.hidden) return;

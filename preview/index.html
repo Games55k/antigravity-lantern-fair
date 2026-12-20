@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>上元灯市 · Antigravity 输入框</title>
+  <title>上元灯市 · 十二时辰</title>
   <link rel="icon" href="data:,">
   <style>
     * { box-sizing: border-box; }
@@ -163,7 +163,68 @@
     .presets button { padding:2px 8px; border-radius:5px; border:1px solid var(--line); }
     output { font-variant-numeric:tabular-nums; color:var(--gold); min-width:32px; }
     footer[inert] { opacity:.35; }
+    .hours-panel {
+      flex-basis:100%;
+      padding-bottom:14px;
+      border-bottom:1px solid var(--line);
+    }
+    .hours-head, .hour-controls, .hours-head h2 { display:flex; align-items:center; gap:16px; }
+    .hours-head { justify-content:space-between; margin-bottom:9px; }
+    .hours-head h2 {
+      margin:0;
+      color:var(--ink);
+      font:600 17px/1.5 "Songti SC","STSong",serif;
+      letter-spacing:.09em;
+    }
+    #hour-title {
+      font-size:14px;
+      font-weight:500;
+      color:var(--gold);
+      letter-spacing:.05em;
+    }
+    .hour-controls button { min-height:34px; }
+    #local-time { font-variant-numeric:tabular-nums; }
+    #b-tour {
+      padding:0 10px;
+      border:1px solid var(--line);
+      border-radius:7px;
+      color:var(--ink);
+    }
+    #b-tour:hover, #b-tour[aria-pressed="true"] { color:var(--gold); border-color:currentColor; }
+    #b-tour[aria-pressed="true"] .play, #b-tour[aria-pressed="false"] .pause { display:none; }
+    #hours { display:grid; grid-template-columns:repeat(12, 1fr); row-gap:8px; }
+    #hours button { flex-direction:column; gap:4px; position:relative; }
+    #hours button::before, #hours button::after {
+      content:"";
+      position:absolute;
+      top:15px;
+      width:calc(50% - 19px);
+      height:1px;
+      background:var(--line);
+    }
+    #hours button::before { left:0; }
+    #hours button::after { right:0; }
+    #hours button:first-child::before, #hours button:last-child::after { display:none; }
+    #hours span {
+      width:30px;
+      border-radius:50%;
+      font:600 17px/30px "Songti SC","STSong",serif;
+    }
+    #hours button:hover span { background:var(--active); }
+    #hours button[aria-pressed="true"] span {
+      color:#ffe8bd;
+      background:#a03621;
+      box-shadow:inset 0 0 0 2px #a03621,inset 0 0 0 3px #ffdda890;
+    }
+    #hours small { font-size:11px; font-variant-numeric:tabular-nums; }
     ::view-transition-group(root) { animation-duration:.32s; }
+    @media(max-height:430px) {
+      main { padding:14px 0; }
+    }
+    @media(max-width:600px) {
+      #hours { grid-template-columns:repeat(6, 1fr); }
+      #hours button:nth-child(6)::after, #hours button:nth-child(7)::before { display:none; }
+    }
     @media(max-width:520px) {
       main { width:calc(100% - 28px); }
       h1 { font-size:20px; gap:5px; }
@@ -173,6 +234,12 @@
       footer .actions { gap:12px; }
       footer input { width:80px; }
       label { gap:7px; }
+      .hours-head, .hour-controls, .hours-head h2 { gap:8px; }
+      .hours-head h2 { font-size:15px; }
+    }
+    @media(max-width:410px) {
+      .hours-head h2 > span:first-child { display:none; }
+      #b-tour { padding:0 7px; }
     }
   </style>
 </head>
@@ -230,6 +297,22 @@
       </div>
     </div>
     <footer>
+      <section class="hours-panel" aria-label="十二时辰">
+        <div class="hours-head">
+          <h2><span>十二时辰</span><span id="hour-title"></span></h2>
+          <div class="hour-controls">
+            <button id="b-local" aria-pressed="true" title="跟随本地时间">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>
+              跟随本地 <time id="local-time"></time>
+            </button>
+            <button id="b-tour" aria-pressed="false" title="每隔 3.6 秒切换一个时辰">
+              <svg viewBox="0 0 24 24"><path class="play" d="M7 4l12 8-12 8z"/><path class="pause" d="M8 5v14m8-14v14" stroke-width="3"/></svg>
+              <span>巡游</span>
+            </button>
+          </div>
+        </div>
+        <div id="hours" role="group" aria-label="手动切换时辰"></div>
+      </section>
       <div class="actions">
         <button id="b-fw"><svg viewBox="0 0 24 24"><path d="M12 2v6m7-3-4 4m7 3h-6m3 7-4-4M5 19l4-4m-7-3h6M5 5l4 4m3 5v8"/></svg>打铁花</button>
         <button id="b-think" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg><span>模拟思考</span></button>
@@ -263,6 +346,65 @@
       initialContextPct: 42,
       config: { lightWarmBackground: warmBg },
     });
+    const periods = ['zi','chou','yin','mao','chen','si','wu','wei','shen','you','xu','hai'];
+    const branches = '子丑寅卯辰巳午未申酉戌亥';
+    const names = ['夜半','鸡鸣','平旦','日出','食时','隅中','日中','日昳','晡时','日入','黄昏','人定'];
+    const pad = n => String(n).padStart(2, '0');
+    const local = get('b-local'), tour = get('b-tour');
+    let mode = 'auto', timer = 0;
+    const hourButtons = periods.map((key, i) => {
+      const button = document.createElement('button');
+      const from = pad((i * 2 + 23) % 24), to = pad(i * 2 + 1);
+      button.dataset.hour = key;
+      button.title = branches[i] + '时 · ' + names[i] + ' ' + from + ':00–' + to + ':00';
+      button.setAttribute('aria-label', button.title);
+      const branch = document.createElement('span');
+      const range = document.createElement('small');
+      branch.textContent = branches[i];
+      range.textContent = from + '–' + to;
+      button.append(branch, range);
+      button.onclick = () => selectHour(key);
+      button.onkeydown = event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const next = hourButtons[(i + (event.key === 'ArrowRight' ? 1 : 11)) % 12];
+        next.focus();
+        next.click();
+      };
+      get('hours').append(button);
+      return button;
+    });
+    const indexAt = now => mode === 'auto' ? Math.floor((now.getHours() + 1) % 24 / 2) : periods.indexOf(mode);
+    function refreshClock() {
+      const now = new Date(), current = indexAt(now);
+      get('local-time').textContent = pad(now.getHours()) + ':' + pad(now.getMinutes());
+      get('hour-title').textContent = branches[current] + '时 · ' + names[current];
+      hourButtons.forEach((button, i) => button.setAttribute('aria-pressed', i === current));
+      local.setAttribute('aria-pressed', mode === 'auto');
+      tour.setAttribute('aria-pressed', Boolean(timer));
+      tour.querySelector('span').textContent = timer ? '暂停' : '巡游';
+    }
+    function selectHour(key, touring = false) {
+      clearTimeout(timer);
+      timer = touring ? setTimeout(advanceHour, 3600) : 0;
+      mode = key;
+      ctl.syncConfig({ marketHour: key });
+      refreshClock();
+    }
+    function advanceHour() {
+      selectHour(periods[(indexAt(new Date()) + 1) % 12], true);
+    }
+    local.onclick = () => selectHour('auto');
+    tour.onclick = () => timer ? selectHour(mode) : advanceHour();
+    function tick() {
+      refreshClock();
+      setTimeout(tick, 60000 - Date.now() % 60000);
+    }
+    tick();
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && timer) selectHour(mode);
+      else refreshClock();
+    });
     function think(on) {
       get('b-think').setAttribute('aria-pressed', on);
       get('b-think').querySelector('span').textContent = on ? '模拟完成' : '模拟思考';
@@ -270,6 +412,7 @@
       send.hidden = on;
     }
     function setSkin(enabled) {
+      if (!enabled && timer) selectHour(mode);
       think(false);
       get('native').setAttribute('aria-pressed', !enabled);
       get('fair').setAttribute('aria-pressed', enabled);

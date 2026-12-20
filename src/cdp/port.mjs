@@ -70,6 +70,7 @@ export function readCdpPort(portFile = resolvePortFile(), env = process.env, fal
 
 export const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
+  marketHour: 'auto',
   lightWarmBackground: true,
   sparksEnabled: true,
   fireworksEnabled: true,
@@ -78,6 +79,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   targetFps: 30,
   pollIntervalMs: 2000,
 });
+
+const MARKET_HOURS = new Set(['auto', 'zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai']);
 
 const BOOLEAN_CONFIG_KEYS = [
   'enabled',
@@ -105,6 +108,7 @@ export function normalizeConfig(raw = {}, base = DEFAULT_CONFIG) {
     for (const key of BOOLEAN_CONFIG_KEYS) {
       if (typeof raw[key] === 'boolean') out[key] = raw[key];
     }
+    if (MARKET_HOURS.has(raw.marketHour)) out.marketHour = raw.marketHour;
     if (raw.targetFps !== undefined && Number.isFinite(Number(raw.targetFps))) {
       out.targetFps = Math.round(Number(raw.targetFps));
     }

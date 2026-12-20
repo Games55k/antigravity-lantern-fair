@@ -48,7 +48,7 @@
         <div class="row row-warm" id="warm-row">
           <div class="row-copy">
             <label class="row-title" for="sw-warm-bg">白天暖色背景</label>
-            <p class="row-desc">白天模式下将整个窗口切换为柔和宣纸暖调，与输入框自然衔接；夜间模式与内置浏览器不受影响。</p>
+            <p class="row-desc">仅在浅色主题下启用宣纸暖调，深色主题与内置浏览器不受影响。背景不随灯市时辰变化。</p>
             <div class="swatch-strip" aria-label="柔和宣纸配色层级预览">
               <span class="swatch"><i class="chip chip-chrome"></i>侧栏</span>
               <span class="swatch"><i class="chip chip-main"></i>主区</span>
@@ -60,6 +60,19 @@
             <span class="switch-thumb" aria-hidden="true"></span>
           </button>
         </div>
+      </section>
+
+      <section class="card" id="hour-card" aria-labelledby="heading-hour">
+        <div class="card-head">
+          <h2 id="heading-hour">灯市十二时辰</h2>
+          <div class="hour-mode">
+            <label for="sw-local-time">跟随本地时间</label>
+            <button type="button" class="switch" id="sw-local-time" role="switch" aria-checked="true" disabled>
+              <span class="switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+        <div class="hours" id="market-hours" role="radiogroup" aria-labelledby="heading-hour"></div>
       </section>
 
       <section class="card" id="effects-card" aria-labelledby="heading-effects">
@@ -82,7 +95,7 @@
         <div class="row">
           <div class="row-copy">
             <label class="row-title" for="sw-fireworks">打铁花与燃放</label>
-            <p class="row-desc">回复完成时绽放打铁花，上下文压缩时自下而上逐节燃放。</p>
+            <p class="row-desc">回复结束时绽放打铁花，深夜改为茶楼留灯。上下文压缩时鞭炮逐节燃放。</p>
           </div>
           <button type="button" class="switch" id="sw-fireworks" data-key="fireworksEnabled" role="switch" aria-checked="true">
             <span class="switch-thumb" aria-hidden="true"></span>

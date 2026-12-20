@@ -11,6 +11,46 @@
   let busy = false;
   let toastTimer = 0;
 
+  const marketHours = ['zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai'];
+  const hourNames = '子丑寅卯辰巳午未申酉戌亥';
+  const localTimeSwitch = $('sw-local-time');
+  function localHour() {
+    // 子时 starts at 23:00 and continues across midnight.
+    return marketHours[Math.floor(((new Date().getHours() + 1) % 24) / 2)];
+  }
+
+  const hourInputs = marketHours.map((value, index) => {
+    const start = String((index * 2 + 23) % 24).padStart(2, '0');
+    const end = String(index * 2 + 1).padStart(2, '0');
+    const name = hourNames[index] + '时';
+    const choice = document.createElement('label');
+    choice.className = 'hour-choice';
+    choice.title = `固定为${name} · ${start}:00–${end}:00`;
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'marketHour';
+    input.value = value;
+    input.disabled = true;
+    input.setAttribute('aria-label', `${name} ${start}:00 至 ${end}:00`);
+    const text = document.createElement('span');
+    text.textContent = name;
+    const range = document.createElement('small');
+    range.textContent = `${start}–${end}`;
+    text.append(range);
+    choice.append(input, text);
+    $('market-hours').append(choice);
+    input.addEventListener('click', (event) => {
+      if (busy) return event.preventDefault();
+      if (currentConfig.marketHour !== value) void patchConfig({ marketHour: value }, `灯市已固定在${name}`);
+    });
+    return input;
+  });
+
+  localTimeSwitch.addEventListener('click', () => {
+    const follow = currentConfig.marketHour !== 'auto';
+    void patchConfig({ marketHour: follow ? 'auto' : localHour() }, follow ? '灯市已跟随本地时间' : '已固定当前时辰');
+  });
+
   function detectThemeFromRoot() {
     const rawVar = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
     if (rawVar) {
@@ -81,12 +121,18 @@
       btn.disabled = busy || (key !== 'enabled' && !enabled);
     }
 
-    const warmRow = $('warm-row');
-    const effectsCard = $('effects-card');
-    const perfCard = $('perf-card');
-    if (warmRow) warmRow.dataset.dimmed = String(!enabled);
-    if (effectsCard) effectsCard.dataset.dimmed = String(!enabled);
-    if (perfCard) perfCard.dataset.dimmed = String(!enabled);
+    for (const id of ['warm-row', 'hour-card', 'effects-card', 'perf-card']) {
+      $(id).dataset.dimmed = String(!enabled);
+    }
+
+    const follow = cfg.marketHour === 'auto';
+    const selected = follow ? localHour() : cfg.marketHour;
+    localTimeSwitch.setAttribute('aria-checked', String(follow));
+    localTimeSwitch.disabled = busy || !enabled;
+    for (const input of hourInputs) {
+      input.checked = input.value === selected;
+      input.disabled = !enabled;
+    }
 
     const fps = Number(cfg.targetFps) || 30;
     const fpsLabel = $('fps-label');

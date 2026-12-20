@@ -276,6 +276,7 @@ h2 {
 }
 
 .switch:focus-visible,
+.hour-choice input:focus-visible + span,
 .seg-btn:focus-visible,
 .btn:focus-visible {
   outline: 2px solid var(--lf-accent);
@@ -302,6 +303,74 @@ h2 {
 .btn:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.hour-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--lf-fg-muted);
+}
+
+.hour-mode label {
+  cursor: pointer;
+}
+
+.hours {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 359px) {
+  .hours { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.hour-choice {
+  position: relative;
+}
+
+.hour-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.hour-choice input:disabled {
+  cursor: not-allowed;
+}
+
+.hour-choice span {
+  display: block;
+  text-align: center;
+  padding: 6px 0;
+  font: 650 13px/1.25 "Songti SC", "STSong", "Noto Serif SC", serif;
+  border: 1px solid var(--lf-border);
+  border-radius: 8px;
+  background: var(--lf-subtle);
+}
+
+.hour-choice small {
+  display: block;
+  margin-top: 2px;
+  font: 11px/1.15 var(--lf-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--lf-fg-muted);
+}
+
+.hour-choice input:checked + span {
+  background: var(--lf-accent-soft);
+  color: var(--lf-accent);
+  border-color: var(--lf-accent);
+}
+
+.hour-choice input:hover:not(:disabled) + span {
+  border-color: var(--lf-accent);
 }
 
 .segmented {

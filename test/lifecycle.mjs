@@ -1,5 +1,6 @@
 // Isolated lifecycle, plugin-disable, lock safety, and teardown race tests.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import {
   isExpectedDaemonProcess,
   isLanternDaemonCommandLine,
   isPluginEnabledInHostConfig,
+  normalizeConfig,
   readConfig,
   readLockInfo,
   removeLockIfOwner,
@@ -1363,6 +1365,20 @@ test('Layer 1b mirrors literal off-white/gray hover rules, nested Tailwind v4 la
   sandbox.__agCny27Voxel.destroy();
 });
 
+test('Market hour defaults to local time and accepts only the twelve fixed hours or auto', () => {
+  assert.equal(normalizeConfig({ enabled: true }).marketHour, 'auto');
+  for (const marketHour of ['zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai']) {
+    const fixed = normalizeConfig({ marketHour });
+    assert.equal(fixed.marketHour, marketHour);
+    assert.equal(normalizeConfig({ targetFps: 15 }, fixed).marketHour, marketHour);
+    assert.equal(normalizeConfig({ marketHour: 'auto' }, fixed).marketHour, 'auto');
+  }
+  for (const marketHour of ['noon', 'zi ', null, 0, {}, ['wu']]) {
+    assert.equal(normalizeConfig({ marketHour }).marketHour, 'auto');
+    assert.equal(normalizeConfig({ marketHour }, { marketHour: 'you' }).marketHour, 'you');
+  }
+});
+
 test('Sidecar settings panel server persists config, wakes daemon, triggers firework, and enforces loopback origin security', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-panel-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -1395,6 +1411,7 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   assert.equal(htmlRes.status, 200);
   const htmlText = await htmlRes.text();
   assert.ok(htmlText.includes('白天暖色背景'));
+  assert.ok(htmlText.includes('灯市十二时辰'));
   assert.equal((await fetch(`${base}/panel.css`)).status, 200);
   assert.equal((await fetch(`${base}/panel.js`)).status, 200);
   assert.equal((await fetch(`${base}/logo.svg`)).status, 200);
@@ -1404,21 +1421,24 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   assert.equal(stateRes.status, 200);
   const stateJson = await stateRes.json();
   assert.equal(stateJson.config.lightWarmBackground, true);
+  assert.equal(stateJson.config.marketHour, 'auto');
   assert.equal(stateJson.status.attachedWindows, 2);
 
   // POST /api/config updates config atomically and wakes daemon
   const patchRes = await fetch(`${base}/api/config`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: base },
-    body: JSON.stringify({ lightWarmBackground: false, sparksEnabled: false, targetFps: 45 }),
+    body: JSON.stringify({ marketHour: 'you', lightWarmBackground: false, sparksEnabled: false, targetFps: 45 }),
   });
   assert.equal(patchRes.status, 200);
   const patchJson = await patchRes.json();
+  assert.equal(patchJson.config.marketHour, 'you');
   assert.equal(patchJson.config.lightWarmBackground, false);
   assert.equal(patchJson.config.sparksEnabled, false);
   assert.equal(patchJson.config.targetFps, 45);
   assert.equal(wakeCalls, 1);
   assert.equal(readConfig(cfgPath).lightWarmBackground, false);
+  assert.equal(readConfig(cfgPath).marketHour, 'you');
 
   // POST /api/firework
   const fwRes = await fetch(`${base}/api/firework`, {
@@ -1437,7 +1457,8 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
     body: '{}',
   });
   assert.equal(resetRes.status, 200);
-  assert.equal((await resetRes.json()).config.lightWarmBackground, true);
+  assert.deepEqual((await resetRes.json()).config, DEFAULT_CONFIG);
+  assert.equal(readConfig(cfgPath).marketHour, 'auto');
   assert.equal(wakeCalls, 2);
 
   // Rejects foreign Origin and invalid JSON
@@ -1491,6 +1512,22 @@ test('shouldRenewLease immediately renews heartbeat when pollIntervalMs changes 
   assert.equal(shouldRenewLease({ now: 5000, lastLeaseAt: 4000, lastLeaseMs: 225000, leaseMs: 30000, leaseRenewInterval: 10000 }), true);
   // Regular periodic renewal when interval elapses
   assert.equal(shouldRenewLease({ now: 11000, lastLeaseAt: 1000, lastLeaseMs: 30000, leaseMs: 30000, leaseRenewInterval: 10000 }), true);
+});
+
+test('The daemon can poll again when no CDP, panel or stdin handle keeps Node alive', () => {
+  // The test runner itself holds handles, so exercise the wait in a fresh process.
+  const moduleUrl = new URL('../src/inject.mjs', import.meta.url).href;
+  const script = `
+    import { createWakeableSleeper } from ${JSON.stringify(moduleUrl)};
+    await createWakeableSleeper().sleep(15);
+    console.log('next poll');
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+    stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'next poll');
 });
 
 test('createWakeableSleeper preserves wake signals raised during an active poll tick', async () => {
