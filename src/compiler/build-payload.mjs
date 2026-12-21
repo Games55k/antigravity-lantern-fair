@@ -9,11 +9,14 @@ import { ROOT_DIR } from '../cdp/port.mjs';
 const RUNTIME_DIR = path.join(ROOT_DIR, 'src', 'runtime');
 const CSS_PATH = path.join(RUNTIME_DIR, 'composer-skin.css');
 const RUNTIME_PATH = path.join(RUNTIME_DIR, 'lantern-composer.js');
-const ASSET_RE = /\/src\/runtime\/((?:lantern-fair|moon-city|market-rim|garland|walkers|lane|stalls|shoppers|vendors|neighbors|ram-poses)\.webp)/g;
 const ASSETS = [
   'lantern-fair.webp', 'moon-city.webp', 'market-rim.webp', 'garland.webp', 'walkers.webp',
   'lane.webp', 'stalls.webp', 'shoppers.webp', 'vendors.webp', 'neighbors.webp', 'ram-poses.webp',
+  'market-rim-winter.webp', 'market-rim-summer.webp', 'stalls-winter.webp', 'stalls-summer.webp',
+  'market-rim-spring.webp', 'market-rim-autumn.webp', 'stalls-spring.webp', 'stalls-autumn.webp',
+  'season-props.webp', 'shoppers-winter.webp',
 ];
+const ASSET_RE = new RegExp('/src/runtime/(' + ASSETS.map(file => file.replace('.', '\\.')).join('|') + ')', 'g');
 
 const assetCache = new Map();
 let sourceCache = null;

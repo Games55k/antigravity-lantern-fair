@@ -9,6 +9,7 @@ from pathlib import Path
 
 from studio import Model, mat, scene, setup, bpy
 from figures import figure
+import seasons
 
 m = Model()
 rng = random.Random(2027)
@@ -25,7 +26,7 @@ coal = mat('#471614')
 box, rod, sphere = m.box, m.rod, m.ell
 
 
-def roof(width, depth, eaves, height, curl):
+def roof(width, depth, eaves, height, curl, winter=False):
     """Curved hipped roof. Each pan of tiles follows the sag of the rafters."""
     w,d = width/2,depth/2
     ridge = max(.3,w-d*1.08)
@@ -40,6 +41,8 @@ def roof(width, depth, eaves, height, curl):
                 return x, y, z+dz
 
             count = int((depth if end else width)/1.65)
+            if winter:
+                seasons.tile_snow(m, p, count)
             for k in range(count):
                 a,b = 2*k/count-1, 2*(k+1)/count-1
                 slip = rng.choice(tiles)
@@ -63,6 +66,8 @@ def roof(width, depth, eaves, height, curl):
                     sphere('Gilding',tip,(.54,.54,.75),gold)
     rod('Ridge',(-ridge,0,eaves+height),(ridge,0,eaves+height),1.08,tile)
     rod('Copper ridge cap',(-ridge,0,eaves+height+1),(ridge,0,eaves+height+1),.27,brass)
+    if winter:
+        sphere('Snow on ridge',(0,0,eaves+height+1.4),(ridge+.52,1.34,1.18),seasons.snow())
     for sign in (-1,1):
         x = sign*ridge
         z = eaves+height
@@ -109,7 +114,7 @@ def paving(x, y, width, depth, h=1.4):
             rng.choice([stone,lintel,stone]),'Paving')
 
 
-def gate():
+def gate(winter=False):
     # Frontal shop tablet so that real countdown text can sit on the lacquer.
     with m.group('Gate',61,11):
         paving(0,0,105,20)
@@ -131,10 +136,10 @@ def gate():
             lantern(sign*54,-5,32,2.55,warm=True,power=65)
             m.lamp((sign*31,-9,14),240)
             m.lamp((sign*44,-5,6),165)
-        roof(115,21,34,9.8,4)
+        roof(115,21,34,9.8,4,winter)
 
 
-def stall():
+def stall(winter=False):
     with m.group('Silk stall',147,14,0,.16):
         paving(0,0,42,16)
         for x in [-18.5,18.5]:
@@ -148,6 +153,8 @@ def stall():
                     return u,v,25+v*.28+v*v*.012
                 m.mesh('Canopy',[canopy(x-2,a),canopy(x+2,a),canopy(x+2,b),canopy(x-2,b)],
                        [(0,1,2,3)],mat('#ba6939') if i%2 else mat('#9d4b27'))
+                if winter and (j in (0,3) or (i+j)%4 == 0):
+                    sphere('Snow on silk',canopy(x,b-1.5),(2.68,2.12,.88),seasons.snow())
             box((x,-10,21.6),(4,.42,3.5),red if i%2 else coal)
             box((x,-10.3,20.2),(4,.3,.45),gold)
         # Leave the middle bay open so the seller can raise the lamp.
@@ -220,7 +227,7 @@ def flower_lamp():
     m.lamp((226,10,19),375,'#ffb761',2.8)
 
 
-def teahouse():
+def teahouse(winter=False):
     paving(179,7.5,98,14,.76)
     paving(223,4.8,19,8,.52)
     with m.group('Tea house',189,20,0,-.28):
@@ -268,7 +275,7 @@ def teahouse():
             box((side*46,4,14),(1,15,16),honey)
             for y in range(-4,13,2):
                 box((side*47,y,14),(1.2,.75,18),dark)
-        roof(107,33,30,11,5.5)
+        roof(107,33,30,11,5.5,winter)
     m.lamp((173,-1,9),170)
     m.lamp((213,-2,10),290)
 
@@ -288,7 +295,7 @@ def balustrade(y):
                 rod('Rail',(x,y,z+h),(x+6.8,y,arch(x+6.8)+h),.48,lintel)
 
 
-def bridge():
+def bridge(winter=False):
     # Swept, segmented stone arch. The opening under the deck stays transparent.
     with m.group('Arch',92,11):
         for i in range(30):
@@ -300,6 +307,8 @@ def bridge():
                                         (2,3,7,6),(3,0,4,7)],rng.choice([stone,lintel,stone]))
         # The near railing is rendered separately so it occludes the walkers.
         balustrade(6)
+        if winter:
+            seasons.bridge_snow(m, arch)
         for x in [-33,33]:
             rod('Post',(x,5,3),(x,5,29),.64,dark)
             box((x,5,28),(8,2,1.2),wood)
@@ -312,12 +321,16 @@ def bridge():
     m.lamp((40,-2,15),92)
 
 
-def plum():
+def plum(winter=False):
     bark, leaf = mat('#482821'), mat('#324838')
     flowers = [mat('#b52b17'), mat('#d94c33'), mat('#f58a68'), mat('#932115')]
     def branch(start, end, r, depth):
         mid = tuple((a+b)/2 + rng.uniform(-1.9,1.9) for a,b in zip(start,end))
         m.line('Old plum',[start,mid,end],r,bark)
+        if winter:
+            m.line('Settled snow',[(x,y-.22,z+r*.84) for x,y,z in (start,mid,end)],.48,seasons.snow())
+            if depth == 0:
+                sphere('Blossom snow',(mid[0],mid[1],mid[2]+1),(1.9,1.1,.76),seasons.snow())
         if depth == 0:
             for i in range(5):
                 u = rng.random()
@@ -339,22 +352,48 @@ def plum():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--out', type=Path, default=Path('src/runtime/market-rim.webp'))
+    parser.add_argument('--out', type=Path)
+    parser.add_argument('--scene', choices=('classic', 'spring', 'summer', 'autumn', 'winter'), default='classic')
     parser.add_argument('--scale', type=int, default=4)
     parser.add_argument('--samples', type=int, default=40)
     parser.add_argument('--blend', type=Path)
     args = parser.parse_args()
+    winter = args.scene == 'winter'
+    suffix = '' if args.scene == 'classic' else '-' + args.scene
+    out = args.out or Path(f'src/runtime/market-rim{suffix}.webp')
     setup(512,56,args.scale,args.samples)
     paving(143,4,80,7,.42)
-    gate()
-    stall()
+    gate(winter)
+    stall(winter)
     flower_lamp()
+    if winter:
+        seasons.snowdrifts(m, [11, 26, 89, 112, 128, 174, 202, 240])
+    elif args.scene == 'summer':
+        seasons.lotus_pot(m, 114, 3)
+        seasons.lotus_pot(m, 7, 6)
+    elif args.scene == 'spring':
+        seasons.flower_jar(m, 10, 5, 'peach')
+        seasons.flower_jar(m, 112, 3, 'peach')
+    elif args.scene == 'autumn':
+        seasons.flower_jar(m, 10, 5, 'chrysanthemum')
+        seasons.rabbit_lantern(m)
     with m.group('East',256):
-        teahouse()
-        bridge()
-        plum()
+        teahouse(winter)
+        bridge(winter)
+        if args.scene == 'summer':
+            seasons.willow(m)
+            seasons.river_lotus(m)
+        elif args.scene in ('spring', 'autumn'):
+            seasons.orchard(m, args.scene)
+            seasons.stream(m, args.scene)
+            seasons.flower_jar(m, 221, -3, 'peach' if args.scene == 'spring' else 'osmanthus')
+        else:
+            plum(winter)
+        if winter:
+            seasons.snowdrifts(m, [16, 39, 53, 130, 138, 218, 230])
+            seasons.brazier(m)
     m.finish()
-    scene.render.filepath = str(args.out.resolve())
+    scene.render.filepath = str(out.resolve())
     if args.blend:
         bpy.ops.wm.save_as_mainfile(filepath=str(args.blend.resolve()), compress=True)
     bpy.ops.render.render(write_still=True)

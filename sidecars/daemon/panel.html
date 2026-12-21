@@ -62,6 +62,44 @@
         </div>
       </section>
 
+      <section class="card" id="scene-card" aria-labelledby="heading-scene">
+        <div class="card-head">
+          <h2 id="heading-scene">四季上元</h2>
+          <span class="meta-val" id="scene-note" aria-live="polite"></span>
+        </div>
+        <div class="scenes" role="radiogroup" aria-labelledby="heading-scene" aria-describedby="scene-note">
+          <label class="market-choice" title="跟随本地日期"><input type="radio" name="marketScene" value="auto" disabled><span>自动</span></label>
+          <label class="market-choice"><input type="radio" name="marketScene" value="spring" disabled><span>春</span></label>
+          <label class="market-choice"><input type="radio" name="marketScene" value="summer" disabled><span>夏</span></label>
+          <label class="market-choice"><input type="radio" name="marketScene" value="autumn" disabled><span>秋</span></label>
+          <label class="market-choice"><input type="radio" name="marketScene" value="winter" disabled><span>冬</span></label>
+          <label class="market-choice" title="保留十二时辰，暂停季节和天气"><input type="radio" name="marketScene" value="classic" disabled><span>原版</span></label>
+        </div>
+        <div id="season-controls">
+          <div class="card-head">
+            <h2 id="heading-weather">天气</h2>
+            <span class="weather-note" id="weather-note">自然天气随季节和时辰变化</span>
+          </div>
+          <div class="weather" role="radiogroup" aria-labelledby="heading-weather" aria-describedby="weather-note">
+            <label class="market-choice"><input type="radio" name="marketWeather" value="auto" disabled><span>自然</span></label>
+            <label class="market-choice"><input type="radio" name="marketWeather" value="clear" disabled><span>晴天</span></label>
+            <label class="market-choice"><input type="radio" name="marketWeather" value="mist" disabled><span>薄雾</span></label>
+            <label class="market-choice"><input type="radio" name="marketWeather" value="rain" disabled><span>细雨</span></label>
+            <label class="market-choice"><input type="radio" name="marketWeather" value="snow" disabled><span>小雪</span></label>
+          </div>
+          <div class="row">
+            <div class="row-copy">
+              <label class="row-title" for="sw-season-effects">季节动效</label>
+              <p class="row-desc" id="season-effects-note">落花、流萤等，雨雪另设。</p>
+            </div>
+            <button type="button" class="switch" id="sw-season-effects" data-key="seasonEffects" role="switch"
+              aria-checked="true" aria-describedby="season-effects-note" disabled>
+              <span class="switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
       <section class="card" id="hour-card" aria-labelledby="heading-hour">
         <div class="card-head">
           <h2 id="heading-hour">灯市十二时辰</h2>

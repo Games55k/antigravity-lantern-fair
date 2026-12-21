@@ -11,6 +11,26 @@
   let busy = false;
   let toastTimer = 0;
 
+  // Season, weather and clock are independent. Keep the weather preference
+  // when visiting the original street so it can resume on return.
+  const seasons = { spring: '春季', summer: '夏季', autumn: '秋季', winter: '冬季' };
+  function sceneNote(scene) {
+    if (scene === 'classic') return '原版街景 · 保留十二时辰';
+    if (scene !== 'auto') return '固定 · ' + seasons[scene];
+    const month = new Date().getMonth() + 1;
+    return '随本地日期 · ' + ['冬季', '春季', '夏季', '秋季'][Math.floor(month % 12 / 3)];
+  }
+  const sceneInputs = document.querySelectorAll('#scene-card input[type="radio"]');
+  for (const input of sceneInputs) {
+    input.addEventListener('click', (event) => {
+      if (busy) return event.preventDefault();
+      if (currentConfig[input.name] === input.value) return;
+      const message = input.name === 'marketScene' ? sceneNote(input.value)
+        : input.value === 'auto' ? '已恢复自然天气' : `天气已设为${input.labels[0].textContent.trim()}`;
+      void patchConfig({ [input.name]: input.value }, message);
+    });
+  }
+
   const marketHours = ['zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai'];
   const hourNames = '子丑寅卯辰巳午未申酉戌亥';
   const localTimeSwitch = $('sw-local-time');
@@ -24,7 +44,7 @@
     const end = String(index * 2 + 1).padStart(2, '0');
     const name = hourNames[index] + '时';
     const choice = document.createElement('label');
-    choice.className = 'hour-choice';
+    choice.className = 'market-choice';
     choice.title = `固定为${name} · ${start}:00–${end}:00`;
     const input = document.createElement('input');
     input.type = 'radio';
@@ -41,14 +61,17 @@
     $('market-hours').append(choice);
     input.addEventListener('click', (event) => {
       if (busy) return event.preventDefault();
-      if (currentConfig.marketHour !== value) void patchConfig({ marketHour: value }, `灯市已固定在${name}`);
+      if (currentConfig.marketHour !== value) {
+        void patchConfig({ marketHour: value }, `灯市已固定在${name}`);
+      }
     });
     return input;
   });
 
   localTimeSwitch.addEventListener('click', () => {
     const follow = currentConfig.marketHour !== 'auto';
-    void patchConfig({ marketHour: follow ? 'auto' : localHour() }, follow ? '灯市已跟随本地时间' : '已固定当前时辰');
+    void patchConfig({ marketHour: follow ? 'auto' : localHour() },
+      follow ? '灯市已跟随本地时间' : '已固定当前时辰');
   });
 
   function detectThemeFromRoot() {
@@ -112,19 +135,27 @@
     if (!cfg) return;
     currentConfig = cfg;
     const enabled = cfg.enabled !== false;
+    const classic = cfg.marketScene === 'classic';
     document.documentElement.dataset.warmBg = String(enabled && cfg.lightWarmBackground !== false);
 
     for (const btn of document.querySelectorAll('.switch[data-key]')) {
       const key = btn.dataset.key;
       const on = cfg[key] !== false;
       btn.setAttribute('aria-checked', String(on));
-      btn.disabled = busy || (key !== 'enabled' && !enabled);
+      btn.disabled = busy || (key !== 'enabled' && !enabled) || (key === 'seasonEffects' && classic);
     }
 
-    for (const id of ['warm-row', 'hour-card', 'effects-card', 'perf-card']) {
+    for (const id of ['warm-row', 'scene-card', 'hour-card', 'effects-card', 'perf-card']) {
       $(id).dataset.dimmed = String(!enabled);
     }
 
+    const note = sceneNote(cfg.marketScene);
+    if ($('scene-note').textContent !== note) $('scene-note').textContent = note;
+    $('season-controls').dataset.dimmed = String(enabled && classic);
+    for (const input of sceneInputs) {
+      input.checked = input.value === cfg[input.name];
+      input.disabled = !enabled || (input.name === 'marketWeather' && classic);
+    }
     const follow = cfg.marketHour === 'auto';
     const selected = follow ? localHour() : cfg.marketHour;
     localTimeSwitch.setAttribute('aria-checked', String(follow));

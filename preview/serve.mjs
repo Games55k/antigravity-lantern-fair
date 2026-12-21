@@ -13,11 +13,21 @@ const MIME = {
 };
 
 const ALLOWED_FILES = new Map([
+  ['/src/runtime/season-props.webp', path.join(ROOT_DIR, 'src', 'runtime', 'season-props.webp')],
+  ['/src/runtime/stalls-spring.webp', path.join(ROOT_DIR, 'src', 'runtime', 'stalls-spring.webp')],
+  ['/src/runtime/stalls-autumn.webp', path.join(ROOT_DIR, 'src', 'runtime', 'stalls-autumn.webp')],
+  ['/src/runtime/market-rim-spring.webp', path.join(ROOT_DIR, 'src', 'runtime', 'market-rim-spring.webp')],
+  ['/src/runtime/market-rim-autumn.webp', path.join(ROOT_DIR, 'src', 'runtime', 'market-rim-autumn.webp')],
   ['/src/runtime/ram-poses.webp', path.join(ROOT_DIR, 'src', 'runtime', 'ram-poses.webp')],
   ['/src/runtime/neighbors.webp', path.join(ROOT_DIR, 'src', 'runtime', 'neighbors.webp')],
   ['/src/runtime/stalls.webp', path.join(ROOT_DIR, 'src', 'runtime', 'stalls.webp')],
+  ['/src/runtime/stalls-winter.webp', path.join(ROOT_DIR, 'src', 'runtime', 'stalls-winter.webp')],
+  ['/src/runtime/stalls-summer.webp', path.join(ROOT_DIR, 'src', 'runtime', 'stalls-summer.webp')],
+  ['/src/runtime/market-rim-winter.webp', path.join(ROOT_DIR, 'src', 'runtime', 'market-rim-winter.webp')],
+  ['/src/runtime/market-rim-summer.webp', path.join(ROOT_DIR, 'src', 'runtime', 'market-rim-summer.webp')],
   ['/src/runtime/vendors.webp', path.join(ROOT_DIR, 'src', 'runtime', 'vendors.webp')],
   ['/src/runtime/shoppers.webp', path.join(ROOT_DIR, 'src', 'runtime', 'shoppers.webp')],
+  ['/src/runtime/shoppers-winter.webp', path.join(ROOT_DIR, 'src', 'runtime', 'shoppers-winter.webp')],
   ['/src/runtime/lane.webp', path.join(ROOT_DIR, 'src', 'runtime', 'lane.webp')],
   ['/src/runtime/walkers.webp', path.join(ROOT_DIR, 'src', 'runtime', 'walkers.webp')],
   ['/src/runtime/garland.webp', path.join(ROOT_DIR, 'src', 'runtime', 'garland.webp')],

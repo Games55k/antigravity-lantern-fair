@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>上元灯市 · 十二时辰</title>
+  <title>上元灯市 · 四季上元与十二时辰</title>
   <link rel="icon" href="data:,">
   <style>
     * { box-sizing: border-box; }
@@ -68,13 +68,16 @@
       white-space:nowrap;
       gap:6px;
     }
-    button:hover { color:var(--gold); }
+    button:hover:not(:disabled) { color:var(--gold); }
+    button:disabled { opacity:.4; cursor:not-allowed; }
     button:focus-visible, input:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
-    nav, footer { color:var(--muted); font-size:13px; }
+    nav, footer, #scenes { color:var(--muted); font-size:13px; }
     .switch { display:flex; gap:1px; border:1px solid var(--line); border-radius:8px; padding:3px; }
     .switch button { padding:4px 14px; border-radius:5px; }
     [aria-pressed="true"] { color:var(--gold); }
     .switch [aria-pressed="true"] { background:var(--active); }
+    #scenes button { padding:5px 10px; }
+    #scenes svg { width:16px; height:16px; }
     #b-theme { width:30px; height:30px; }
     svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
     [data-theme="light"] .sun, [data-theme="dark"] .moon { display:none; }
@@ -162,15 +165,25 @@
     footer .actions.presets { gap:7px; }
     .presets button { padding:2px 8px; border-radius:5px; border:1px solid var(--line); }
     output { font-variant-numeric:tabular-nums; color:var(--gold); min-width:32px; }
-    footer[inert] { opacity:.35; }
-    .hours-panel {
+    footer[inert], #scenes[inert] { opacity:.35; }
+    .weather-panel, .hours-panel {
       flex-basis:100%;
       padding-bottom:14px;
       border-bottom:1px solid var(--line);
     }
-    .hours-head, .hour-controls, .hours-head h2 { display:flex; align-items:center; gap:16px; }
+    .weather-panel, .hours-head, .hour-controls, footer h2 { display:flex; align-items:center; gap:16px; }
+    .weather-panel { flex-wrap:wrap; }
+    .weather-panel .hour-controls { margin-left:auto; }
+    #weather button { padding:4px 10px; }
+    #b-effects { gap:8px; }
+    #b-effects i {
+      display:flex; width:28px; height:16px; padding:3px; border-radius:10px;
+      background:var(--line); color:var(--muted);
+    }
+    #b-effects i::before { content:""; width:10px; height:10px; border-radius:50%; background:currentColor; }
+    #b-effects[aria-pressed="true"] i { background:var(--active); color:var(--gold); justify-content:flex-end; }
     .hours-head { justify-content:space-between; margin-bottom:9px; }
-    .hours-head h2 {
+    footer h2 {
       margin:0;
       color:var(--ink);
       font:600 17px/1.5 "Songti SC","STSong",serif;
@@ -184,14 +197,14 @@
     }
     .hour-controls button { min-height:34px; }
     #local-time { font-variant-numeric:tabular-nums; }
-    #b-tour {
+    .tour {
       padding:0 10px;
       border:1px solid var(--line);
       border-radius:7px;
       color:var(--ink);
     }
-    #b-tour:hover, #b-tour[aria-pressed="true"] { color:var(--gold); border-color:currentColor; }
-    #b-tour[aria-pressed="true"] .play, #b-tour[aria-pressed="false"] .pause { display:none; }
+    .tour:hover, .tour[aria-pressed="true"] { color:var(--gold); border-color:currentColor; }
+    .tour[aria-pressed="true"] .play, .tour[aria-pressed="false"] .pause { display:none; }
     #hours { display:grid; grid-template-columns:repeat(12, 1fr); row-gap:8px; }
     #hours button { flex-direction:column; gap:4px; position:relative; }
     #hours button::before, #hours button::after {
@@ -221,7 +234,22 @@
     @media(max-height:430px) {
       main { padding:14px 0; }
     }
+    @media(min-width:766px) and (max-height:491px) {
+      main { padding:10px 0; }
+      header { margin-bottom:70px; }
+      footer { margin-top:16px; row-gap:10px; }
+    }
+    @media(max-width:765px) {
+      header { flex-wrap:wrap; }
+      #scenes { order:1; width:100%; }
+      #scenes button { flex:1; padding:6px 0; }
+      #weather svg { display:none; }
+    }
     @media(max-width:600px) {
+      #weather { order:1; width:100%; }
+      #weather button { flex:1; padding:4px 0; }
+      #weather svg { display:block; }
+      .weather-panel { row-gap:6px; }
       #hours { grid-template-columns:repeat(6, 1fr); }
       #hours button:nth-child(6)::after, #hours button:nth-child(7)::before { display:none; }
     }
@@ -234,12 +262,23 @@
       footer .actions { gap:12px; }
       footer input { width:80px; }
       label { gap:7px; }
-      .hours-head, .hour-controls, .hours-head h2 { gap:8px; }
-      .hours-head h2 { font-size:15px; }
+      .hours-head, .hour-controls, footer h2 { gap:8px; }
+      footer h2 { font-size:15px; }
     }
     @media(max-width:410px) {
+      #scenes button, #weather button { font-size:12px; gap:4px; }
+      #scenes [data-scene="auto"] { flex:1.5; }
       .hours-head h2 > span:first-child { display:none; }
-      #b-tour { padding:0 7px; }
+      .tour { padding:0 7px; }
+    }
+    @media(max-width:355px) {
+      h1 { font-size:18px; }
+      nav .switch button { padding-inline:7px; }
+      #scenes svg, #weather svg, #b-local svg { display:none; }
+      #b-local, .tour { gap:3px; }
+      .hours-head, .hour-controls { gap:5px; }
+      #hour-title { font-size:12px; }
+      .actions.presets { flex-wrap:wrap; }
     }
   </style>
 </head>
@@ -247,6 +286,26 @@
   <main>
     <header>
       <h1>上元灯市<span>丁未</span></h1>
+      <div id="scenes" class="switch" role="group" aria-label="四季上元">
+        <button data-scene="auto" aria-pressed="true" title="跟随本地日期">自动</button>
+        <button data-scene="spring" aria-pressed="false" title="春 · 桃花">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7a3 3 0 1 1 6 0 3.5 3.5 0 1 1 3 6 3.5 3.5 0 1 1-6 4 3.5 3.5 0 1 1-6-4 3.5 3.5 0 1 1 3-6Z"/><circle cx="12" cy="12" r="2.3"/></svg>
+          春
+        </button>
+        <button data-scene="summer" aria-pressed="false" title="夏 · 流萤">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8ZM18 2v6m-3-3h6"/><circle cx="19" cy="17" r="1.5"/></svg>
+          夏
+        </button>
+        <button data-scene="autumn" aria-pressed="false" title="秋 · 金叶">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17C-1 4 17 7 20 3c1 14-5 20-14 14Zm-3 4 12-11m-5 4V9m1 5h4"/></svg>
+          秋
+        </button>
+        <button data-scene="winter" aria-pressed="false" title="冬 · 围炉">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M9 4l3 3 3-3M9 20l3-3 3 3M3.57 10.6l4.1-1.1-1.1-4.1m10.86 13.2-1.1-4.1 4.1-1.1m-16.86 0 4.1 1.1-1.1 4.1M17.43 5.4l-1.1 4.1 4.1 1.1"/></svg>
+          冬
+        </button>
+        <button data-scene="classic" aria-pressed="false" title="保留十二时辰，暂停季节和天气">原版</button>
+      </div>
       <nav aria-label="预览方式">
         <div class="switch">
           <button id="native" aria-pressed="false">原生</button>
@@ -297,6 +356,31 @@
       </div>
     </div>
     <footer>
+      <section class="weather-panel" aria-label="天气与季节动效">
+        <h2>天气</h2>
+        <div id="weather" class="switch" role="group" aria-label="灯市天气">
+          <button data-weather="auto" aria-pressed="true" title="随季节和时辰变化">自然</button>
+          <button data-weather="clear" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>晴天
+          </button>
+          <button data-weather="mist" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h14M2 10h12m4 0h4M4 14h16M2 18h5m4 0h8"/></svg>薄雾
+          </button>
+          <button data-weather="rain" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14a4 4 0 0 1 0-8 6 6 0 0 1 11 1 3.5 3.5 0 1 1 1 7ZM8 17l-2 4m7-4-2 4m7-4-2 4"/></svg>细雨
+          </button>
+          <button data-weather="snow" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14a4 4 0 0 1 0-8 6 6 0 0 1 11 1 3.5 3.5 0 1 1 1 7ZM6 18h.1m5.9 2h.1m5.9-2h.1" stroke-width="2"/></svg>小雪
+          </button>
+        </div>
+        <div class="hour-controls">
+          <button id="b-effects" aria-pressed="true" title="切换落花、流萤等季节动效"><i aria-hidden="true"></i>季节动效</button>
+          <button id="b-season-tour" class="tour" aria-pressed="false" title="每隔 4 秒切换一个季节，保留时辰和天气设置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M7 4l12 8-12 8z"/><path class="pause" d="M8 5v14m8-14v14" stroke-width="3"/></svg>
+            <span>四季巡游</span>
+          </button>
+        </div>
+      </section>
       <section class="hours-panel" aria-label="十二时辰">
         <div class="hours-head">
           <h2><span>十二时辰</span><span id="hour-title"></span></h2>
@@ -305,9 +389,9 @@
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>
               跟随本地 <time id="local-time"></time>
             </button>
-            <button id="b-tour" aria-pressed="false" title="每隔 3.6 秒切换一个时辰">
+            <button id="b-tour" class="tour" aria-pressed="false" title="每隔 3.6 秒切换一个时辰">
               <svg viewBox="0 0 24 24"><path class="play" d="M7 4l12 8-12 8z"/><path class="pause" d="M8 5v14m8-14v14" stroke-width="3"/></svg>
-              <span>巡游</span>
+              <span>时辰巡游</span>
             </button>
           </div>
         </div>
@@ -341,17 +425,29 @@
     };
     const cssText = await fetch('/src/runtime/composer-skin.css').then(r => r.text());
     let warmBg = true;
+    const selection = { marketScene:'auto', marketWeather:'auto', marketHour:'auto', seasonEffects:true };
     const ctl = window.__agCny27Voxel = window.__agCny27VoxelFactory({
       cssText,
       initialContextPct: 42,
-      config: { lightWarmBackground: warmBg },
+      config: { lightWarmBackground: warmBg, ...selection },
     });
     const periods = ['zi','chou','yin','mao','chen','si','wu','wei','shen','you','xu','hai'];
     const branches = '子丑寅卯辰巳午未申酉戌亥';
     const names = ['夜半','鸡鸣','平旦','日出','食时','隅中','日中','日昳','晡时','日入','黄昏','人定'];
     const pad = n => String(n).padStart(2, '0');
-    const local = get('b-local'), tour = get('b-tour');
-    let mode = 'auto', timer = 0;
+    const seasons = ['spring','summer','autumn','winter'];
+    const local = get('b-local'), effects = get('b-effects');
+    const sceneButtons = get('scenes').querySelectorAll('[data-scene]');
+    const weatherButtons = get('weather').querySelectorAll('[data-weather]');
+    const tours = [
+      { key:'marketScene', button:get('b-season-tour'), label:'四季', delay:4000 },
+      { key:'marketHour', button:get('b-tour'), label:'时辰', delay:3600 },
+    ];
+    let touring = null, timer = 0;
+    for (const button of sceneButtons) button.onclick = () => select('marketScene', button.dataset.scene);
+    for (const button of weatherButtons) button.onclick = () => select('marketWeather', button.dataset.weather);
+    effects.onclick = () => select('seasonEffects', !selection.seasonEffects);
+    local.onclick = () => select('marketHour', 'auto');
     const hourButtons = periods.map((key, i) => {
       const button = document.createElement('button');
       const from = pad((i * 2 + 23) % 24), to = pad(i * 2 + 1);
@@ -363,7 +459,7 @@
       branch.textContent = branches[i];
       range.textContent = from + '–' + to;
       button.append(branch, range);
-      button.onclick = () => selectHour(key);
+      button.onclick = () => select('marketHour', key);
       button.onkeydown = event => {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
@@ -374,36 +470,68 @@
       get('hours').append(button);
       return button;
     });
-    const indexAt = now => mode === 'auto' ? Math.floor((now.getHours() + 1) % 24 / 2) : periods.indexOf(mode);
+    function indexAt(now) {
+      return selection.marketHour === 'auto' ? Math.floor((now.getHours() + 1) % 24 / 2)
+        : periods.indexOf(selection.marketHour);
+    }
+    const localSeason = now => Math.floor(((now.getMonth() + 10) % 12) / 3);
     function refreshClock() {
       const now = new Date(), current = indexAt(now);
+      const original = selection.marketScene === 'classic';
+      get('scenes').querySelector('[data-scene="auto"]').textContent = '自动 · ' + '春夏秋冬'[localSeason(now)];
+      sceneButtons.forEach(button => button.setAttribute('aria-pressed', button.dataset.scene === selection.marketScene));
+      weatherButtons.forEach(button => {
+        button.disabled = original;
+        button.setAttribute('aria-pressed', button.dataset.weather === selection.marketWeather);
+      });
+      effects.disabled = original;
+      effects.setAttribute('aria-pressed', selection.seasonEffects);
       get('local-time').textContent = pad(now.getHours()) + ':' + pad(now.getMinutes());
       get('hour-title').textContent = branches[current] + '时 · ' + names[current];
       hourButtons.forEach((button, i) => button.setAttribute('aria-pressed', i === current));
-      local.setAttribute('aria-pressed', mode === 'auto');
-      tour.setAttribute('aria-pressed', Boolean(timer));
-      tour.querySelector('span').textContent = timer ? '暂停' : '巡游';
+      local.setAttribute('aria-pressed', selection.marketHour === 'auto');
+      for (const tour of tours) {
+        tour.button.setAttribute('aria-pressed', tour === touring);
+        tour.button.querySelector('span').textContent = tour === touring ? '暂停巡游' : tour.label + '巡游';
+      }
     }
-    function selectHour(key, touring = false) {
-      clearTimeout(timer);
-      timer = touring ? setTimeout(advanceHour, 3600) : 0;
-      mode = key;
-      ctl.syncConfig({ marketHour: key });
+    function select(key, value, manual = true) {
+      if (manual && touring?.key === key) stopTour();
+      selection[key] = value;
+      ctl.syncConfig({ [key]: value });
       refreshClock();
     }
-    function advanceHour() {
-      selectHour(periods[(indexAt(new Date()) + 1) % 12], true);
+    function stopTour() {
+      clearTimeout(timer);
+      touring = null;
     }
-    local.onclick = () => selectHour('auto');
-    tour.onclick = () => timer ? selectHour(mode) : advanceHour();
+    function advance() {
+      const now = new Date();
+      if (touring.key === 'marketHour') {
+        select('marketHour', periods[(indexAt(now) + 1) % periods.length], false);
+      } else {
+        const i = selection.marketScene === 'auto' ? localSeason(now) : seasons.indexOf(selection.marketScene);
+        select('marketScene', seasons[(i + 1) % seasons.length], false);
+      }
+      timer = setTimeout(advance, touring.delay);
+    }
+    for (const tour of tours) {
+      tour.button.onclick = () => {
+        const pause = touring === tour;
+        stopTour();
+        if (pause) return refreshClock();
+        touring = tour;
+        advance();
+      };
+    }
     function tick() {
       refreshClock();
       setTimeout(tick, 60000 - Date.now() % 60000);
     }
     tick();
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && timer) selectHour(mode);
-      else refreshClock();
+      if (document.hidden) stopTour();
+      refreshClock();
     });
     function think(on) {
       get('b-think').setAttribute('aria-pressed', on);
@@ -412,10 +540,14 @@
       send.hidden = on;
     }
     function setSkin(enabled) {
-      if (!enabled && timer) selectHour(mode);
+      if (!enabled && touring) {
+        stopTour();
+        refreshClock();
+      }
       think(false);
       get('native').setAttribute('aria-pressed', !enabled);
       get('fair').setAttribute('aria-pressed', enabled);
+      get('scenes').inert = !enabled;
       document.querySelector('footer').inert = !enabled;
       // Crossfade the local comparison without delaying real host teardown.
       const apply = () => ctl.syncConfig({ enabled });

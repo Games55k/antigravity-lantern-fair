@@ -44,6 +44,17 @@ html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] {
   --cny-warm-border: #e4d4bc;
   --cny-warm-card-border: #decab0;
 }
+/* AGY paints this raised action with --onyx-raised, bypassing the sidebar palette.
+   Keep its native shadow, focus indication and hit area. */
+html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] [data-testid="sidebar-navigation-items"] [data-testid="new-conversation-button"] {
+  background-color: var(--cny-warm-chrome);
+}
+html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] [data-testid="sidebar-navigation-items"] [data-testid="new-conversation-button"]:hover {
+  background-color: var(--cny-warm-accent);
+}
+html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg] [data-testid="sidebar-navigation-items"] [data-testid="new-conversation-button"]:active {
+  background-color: var(--cny-warm-select);
+}
 html[data-ag-cny27-theme="light"][data-ag-cny27-warm-bg][data-ag-cny27-warm-surfaces="1"] :not(html):not(body)[data-ag-cny27-warm-surface="main"] {
   background-color: var(--cny-warm-bg) !important;
 }
@@ -224,6 +235,27 @@ html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-paintin
 .ag-cny27-parade { left: 5px; transform-origin: left bottom; }
 .ag-cny27-garden { right: 3px; transform-origin: right bottom; }
 .ag-cny27-garden > .ag-cny27-roofs { background-position: right bottom; }
+.ag-cny27-frieze[data-scene="spring"] .ag-cny27-roofs {
+  background-image: url("/src/runtime/market-rim-spring.webp");
+}
+.ag-cny27-frieze[data-scene="autumn"] .ag-cny27-roofs {
+  background-image: url("/src/runtime/market-rim-autumn.webp");
+}
+.ag-cny27-frieze[data-scene="winter"] .ag-cny27-roofs {
+  background-image: url("/src/runtime/market-rim-winter.webp");
+}
+.ag-cny27-frieze[data-scene="summer"] .ag-cny27-roofs {
+  background-image: url("/src/runtime/market-rim-summer.webp");
+}
+.ag-cny27-stage[data-scene="summer"] .ag-cny27-painting::after {
+  background: linear-gradient(100deg, #164560, #156761 26%, transparent 56%);
+}
+.ag-cny27-stage[data-scene="spring"] .ag-cny27-painting::after {
+  background: linear-gradient(100deg, #65547c, #975a77 26%, transparent 56%);
+}
+.ag-cny27-stage[data-scene="autumn"] .ag-cny27-painting::after {
+  background: linear-gradient(100deg, #6e3552, #b66d32 26%, transparent 56%);
+}
 /* Let text take priority. On the way back, wait out short gaps between
    messages before revealing the street. Keep the hit-test geometry still. */
 .ag-cny27-parade, .ag-cny27-garden, .ag-cny27-passage {
@@ -360,6 +392,27 @@ html[data-ag-cny27-theme="light"] .ag-cny27-stage[data-filled] .ag-cny27-paintin
   .ag-cny27-parade { transform: scale(.94); width: 122px; }
   .ag-cny27-embers, .ag-cny27-visitors, .ag-cny27-parade::after { display: none; }
   .ag-cny27-garden { transform: scale(.81); }
+}
+@container cny27-rim (331px < width <= 385px) {
+  /* Keep a single seasonal booth next to the gate when the lane collapses. */
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-parade {
+    width: 178px;
+    transform: scale(.83);
+  }
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-parade > .ag-cny27-roofs { width: 122px; }
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-garden { transform: scale(.68); }
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-visitors {
+    display: block;
+    clip-path: inset(0 78px 0 0);
+  }
+}
+@container cny27-rim (354px <= width <= 385px) {
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-parade { transform: scale(.89); }
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-garden { transform: scale(.73); }
+}
+@container cny27-rim (376px <= width <= 385px) {
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-parade { transform: scale(.94); }
+  .ag-cny27-frieze:not([data-scene="classic"]) .ag-cny27-garden { transform: scale(.78); }
 }
 @container cny27-rim (max-width: 331px) {
   .ag-cny27-garden { display: none; }

@@ -69,7 +69,9 @@ test('The paintings, street, walking cycles and garland are embedded offline', (
   const { expression } = buildInjectPayload();
   const images = [...expression.matchAll(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/g)];
   const assets = ['lantern-fair.webp', 'moon-city.webp', 'market-rim.webp', 'garland.webp', 'walkers.webp',
-    'lane.webp', 'stalls.webp', 'vendors.webp', 'shoppers.webp', 'neighbors.webp', 'ram-poses.webp'];
+    'lane.webp', 'stalls.webp', 'vendors.webp', 'shoppers.webp', 'neighbors.webp', 'ram-poses.webp',
+    'season-props.webp', 'shoppers-winter.webp', ...['spring','summer','autumn','winter'].flatMap(key =>
+      [`market-rim-${key}.webp`, `stalls-${key}.webp`])];
   assert.equal(images.length, assets.length);
   for (const file of assets) {
     const bytes = fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', file));
@@ -93,6 +95,9 @@ test('The paintings, street, walking cycles and garland are embedded offline', (
   assert.equal(lane.readUIntLE(24, 3) + 1, 192 * 4);
   assert.equal(lane.readUIntLE(27, 3) + 1, 56 * 4);
   for (const [file, width, height] of [
+    ['season-props', 128, 32], ['shoppers-winter', 448, 192],
+    ...['spring','summer','autumn','winter'].flatMap(key =>
+      [[`market-rim-${key}`, 512, 56], [`stalls-${key}`, 192, 80]]),
     ['stalls', 192, 80], ['vendors', 288, 84], ['shoppers', 448, 192],
     ['neighbors', 16*28, 7*32], ['ram-poses', 16*40, 4*32]
   ]) {

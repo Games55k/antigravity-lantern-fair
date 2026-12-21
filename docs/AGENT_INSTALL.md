@@ -119,7 +119,9 @@ mkdir -p ~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair
 cp config.example.json ~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/config.json
 ```
 
-Supported keys: `enabled`, `lightWarmBackground` (default `true`), `sparksEnabled`, `fireworksEnabled`, `contextMeterEnabled`, `cacheGlowEnabled`, `targetFps` (`15`–`120`), `pollIntervalMs` (`800`–`15000`). The running daemon hot-reloads changes automatically on the next poll tick.
+The keys `marketScene`, `marketHour` and `marketWeather` default to `"auto"` and can be set independently. Use `"classic"` for the original street or `"spring"`, `"summer"`, `"autumn"` or `"winter"` for a fixed season. The weather choices are `"clear"`, `"mist"`, `"rain"` and `"snow"`. The `seasonEffects` switch controls seasonal animations.
+
+Other settings include `enabled`, `lightWarmBackground`, `sparksEnabled`, `fireworksEnabled`, `contextMeterEnabled`, `cacheGlowEnabled`, `targetFps` (`15`–`120`) and `pollIntervalMs` (`800`–`15000`). The daemon picks up changes on the next poll.
 
 ---
 

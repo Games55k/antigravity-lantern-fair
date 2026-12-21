@@ -713,6 +713,10 @@
       warm: radial(64, [[0, 'rgba(255,237,148,1)'], [.37, 'rgba(255,139,38,.57)'], [1, 'rgba(255,96,6,0)']]),
       steam: radial(32, [[0, 'rgba(255,239,202,1)'], [1, 'rgba(253,227,190,0)']]),
       steamShade: radial(32, [[0, 'rgba(164,98,55,.6)'], [1, 'rgba(164,98,55,0)']]),
+      snow: radial(24, [[0,'#fff'], [.28,'#edfaff'], [.55,'#b6cfe5cb'], [1,'#82a5c300']]),
+      mist: radial(64, [[0,'#edf7f3'], [.52,'#c0cfd5a6'], [1,'#9fbac500']]),
+      firefly: radial(48, [[0,'#ffffdd'], [.11,'#ffffa1'], [.2,'#ebfe689c'],
+        [.42,'#c3f46944'], [.68,'#a1d95020'], [1,'#69984600']]),
       orange: radial(64, [[0, 'rgba(255,119,12,1)'], [1, 'rgba(255,119,12,0)']]),
       fire: radial(64, [[0, 'rgba(255,134,30,1)'], [1, 'rgba(255,122,22,0)']]),
       gold: radial(48, [[0, 'rgba(255,244,157,1)'], [.45, 'rgba(255,191,40,.62)'], [1, 'rgba(255,191,40,0)']]),
@@ -921,8 +925,22 @@
 
   // The rear street keeps its own time on the shared animation clock. A
   // customer can finish an errand while the main lantern bearer is at rest.
-  function createBazaar(canvas, walkers, glow, repaint, sprites, sky) {
-    const stalls = new Image(), vendors = new Image(), shoppers = new Image();
+  function createBazaar(canvas, walkers, glow, repaint, sprites, sky, prop) {
+    const vendors = new Image(), shoppers = new Image(), winterCoats = new Image();
+    const stallSheets = {
+      classic: '/src/runtime/stalls.webp',
+      spring: '/src/runtime/stalls-spring.webp',
+      summer: '/src/runtime/stalls-summer.webp',
+      autumn: '/src/runtime/stalls-autumn.webp',
+      winter: '/src/runtime/stalls-winter.webp',
+    };
+    const sheets = {};
+    for (const [season, url] of Object.entries(stallSheets)) {
+      const sheet = sheets[season] = new Image();
+      sheet.onload = repaint;
+      sheet.src = url;
+    }
+    const stalls = sheets.classic;
     let seconds = 0, bustle = 0, energy = 0, busyFor = 0, span = 0, booths = [], scale = 1;
     const clamp = v => Math.max(0, Math.min(1, v));
     const smooth = v => clamp(v)**2 * (3-2*clamp(v));
@@ -1013,15 +1031,16 @@
       g.globalAlpha = prev;
     }
 
-    function stand(g, {index, x}, guests) {
+    function stand(g, {index, x}, guests, ratio = scale) {
       g.save();
       g.translate(x,51.4);
-      g.scale(scale,scale);
+      g.scale(ratio,ratio);
       g.translate(-32,-38);
       // Lift the awning over the steamer, keeping the posts planted on the paving.
       const drawLayer = row => {
         const rise = !row && index === 0 ? 3 : 0;
-        g.drawImage(stalls,index*256,row*160,256,160,0,-rise,64,40+rise);
+        const atlas = sheets[sky.scene];
+        g.drawImage(atlas.naturalWidth ? atlas : stalls,index*256,row*160,256,160,0,-rise,64,40+rise);
       };
       if (index !== 1) drawLayer(0);
       const interest = guests.reduce((v,p) => Math.max(v,
@@ -1038,8 +1057,16 @@
         steam(g);
         glow(g,15.8,22,8,wick);
         glow(g,49,22,8,wick);
-      } else if (index === 1) glow(g,19.3,25.6,8,wick);
-      else glow(g,15,23.8,9,wick);
+      } else if (index === 1) {
+        glow(g,19.3,25.6,8,wick);
+        if (sky.scene === 'autumn') {
+          glow(g,51,34,7,.34+wick*.47);
+          for (let i = 0; i < 4; i++) {
+            const t = (bustle * .39 + i/4) % 1;
+            blit(g,sprites.steam,51+2*Math.sin(t*6+seconds),28-11*t,1.5+2*t,.53*(1-t));
+          }
+        }
+      } else glow(g,15,23.8,9,wick);
       g.restore();
     }
 
@@ -1056,17 +1083,37 @@
       g.beginPath();
       g.ellipse(x,y,4.5*size,.85*size,0,0,Math.PI*2);
       g.fill();
-      g.drawImage(p.image,frame*112,row*128,112,128,x-14*size,y-28*size,28*size,32*size);
+      const winter = p.image === shoppers && sky.scene === 'winter' && winterCoats.naturalWidth;
+      g.drawImage(winter ? winterCoats : p.image,frame*112,row*128,112,128,x-14*size,y-28*size,28*size,32*size);
+      if (p.image === shoppers && sky.scene !== 'classic') {
+        // Use the wrist projection from art/shoppers.py through the turn as
+        // well as the stride. The new flower travels with the woven basket.
+        const yaw = 1.36*(1-2*p.face);
+        const step = p.walking ? frame*Math.PI/8 : 0;
+        const swing = p.walking ? Math.cos(step) : 0;
+        const handX = x + size*24*((.201+.018*Math.sin(step))*Math.cos(yaw)+(.236+.05*swing)*Math.sin(yaw));
+        const side = Math.sin(yaw);
+        if (p.row === 0 && sky.scene === 'spring') {
+          const bought = span < 124 || p.next === 2 || p.next === 3 || p.next === 1 && p.wait > 0;
+          if (bought) prop(g,3,handX,y-9*size,.47*size,28,-.44*side+.1*swing);
+        }
+        if (p.row === 3 && (sky.scene === 'autumn' || sky.festival === 'lantern') && sky.lamps > .4) {
+          const rabbit = x - 9*side*size;
+          prop(g,1,rabbit,y-12*size,.43*size,4,.12*swing,side>0);
+          glow(g,rabbit,y-6*size,6,.47*sky.lamps);
+        }
+      }
       g.globalAlpha = prev;
     }
 
     function count(key,n) {
       if (canvas.dataset[key] !== String(n)) canvas.dataset[key] = String(n);
     }
-    stalls.onload = vendors.onload = shoppers.onload = repaint;
-    stalls.src = '/src/runtime/stalls.webp';
+    vendors.onload = shoppers.onload = winterCoats.onload = repaint;
     vendors.src = '/src/runtime/vendors.webp';
     shoppers.src = '/src/runtime/shoppers.webp';
+    winterCoats.src = '/src/runtime/shoppers-winter.webp';
+    const loneBooth = { x:149, index:0 };
     return {
       schedule, crowd,
       get time() { return seconds; },
@@ -1075,13 +1122,20 @@
         // The spare cell above the sugar cart holds the west lantern counter.
         if (stalls.naturalWidth) g.drawImage(stalls,256,0,256,160,115,18,64,40);
       },
-      tick(dt, busy) {
+      compact(g) {
+        if (!stalls.naturalWidth || !vendors.naturalWidth) return;
+        loneBooth.index = sky.scene === 'spring' ? 2 : sky.scene === 'winter' ? 0 : 1;
+        loneBooth.x = loneBooth.index === 1 ? 144 : 149;
+        guests.length = 0;
+        stand(g,loneBooth,guests,loneBooth.index === 1 ? .94 : 1);
+      },
+      tick(dt, busy, compact = false) {
         const stroll = dt * sky.tempo;
         seconds += stroll;
         busyFor = busy ? busyFor+dt : 0;
         energy = clamp(energy + dt*(busy ? .72 : -.47));
         bustle += stroll * (1 + energy*.9);
-        if (span < 85) return;
+        if (compact || span < 85) return;
         for (const p of people) walk(p,stroll,busy);
       },
       paint(g, width, bearer) {
@@ -1101,7 +1155,10 @@
         for (const booth of booths) stand(g,booth,guests);
         for (const p of guests) customer(g,p,bearer);
       },
-      destroy() { stalls.onload = vendors.onload = shoppers.onload = null; }
+      destroy() {
+        for (const sheet of Object.values(sheets)) sheet.onload = null;
+        vendors.onload = shoppers.onload = winterCoats.onload = null;
+      }
     };
   }
 
@@ -1137,6 +1194,138 @@
 
     function glow(g, x, y, r, opacity) {
       blit(g, sprites.warm, x, y, r, opacity);
+    }
+
+    // Four independent 32px Blender cells, pivoting about the handle or stem.
+    const accessories = new Image();
+    function prop(g, index, x, y, scale, pivot, angle = 0, flip = false) {
+      if (!accessories.naturalWidth) return;
+      g.save();
+      g.translate(x,y);
+      g.rotate(angle);
+      g.scale(flip ? -scale : scale,scale);
+      g.drawImage(accessories,index*128,0,128,128,-16,-pivot,32,32);
+      g.restore();
+    }
+
+    // Keep weather inside each street canvas. It inherits that bank's
+    // occlusion, scale, visibility and reduced-motion clock.
+    function snowfall(g, span, seed) {
+      const n = Math.min(100, Math.ceil(span / 8.5));
+      for (let j = 0; j < n; j++) {
+        const i = j + seed;
+        const near = (i * .41421) % 1;
+        const phase = i * 2.39996;
+        const age = (i * .7319 + elapsed * (.134 + .148 * near)) % 1;
+        const x = span * ((i * .61803) % 1) + 9 * (age - .5) +
+          2.8 * Math.sin(phase + 6 * age) + 2.4 * Math.sin(.73 * elapsed);
+        const y = age * 56;
+        const alpha = (.47 + .5 * near) * Math.min(1, age * 10, (1 - age) * 4);
+        blit(g, sprites.snow, x, y, .96 + 1.42 * near, alpha * sky.snow);
+      }
+    }
+
+    function weather(g, span, seed) {
+      if (sky.snow) snowfall(g, span, seed);
+      if (sky.rain) {
+        g.save();
+        // Backlit threads and the blue shadow stay faint on both host themes.
+        g.globalAlpha *= sky.rain * .66;
+        g.beginPath();
+        const drops = Math.min(110, Math.ceil(span / 7.8));
+        for (let j = 0; j < drops; j++) {
+          const i = j + seed;
+          const near = i * .41421 % 1;
+          const t = (i * .7319 + elapsed * (1.03 + .63 * near)) % 1;
+          const x = span * (i * .61803 % 1) - 8 * (t - .5);
+          const y = 62*t - 4;
+          g.moveTo(x,y);
+          g.lineTo(x-.42-.31*near,y+2.9+2.4*near);
+        }
+        g.lineWidth = 1.12;
+        g.strokeStyle = '#45699151';
+        g.stroke();
+        g.lineWidth = .68;
+        g.strokeStyle = '#c4e1f4ac';
+        g.stroke();
+        g.restore();
+      }
+      if (sky.mist || sky.rain) {
+        const fog = .17*sky.mist + .034*sky.rain;
+        for (let i = 0; i < 4; i++) {
+          const x = span*(.21+i*.19+.032*Math.sin(elapsed*.22+i));
+          blitOval(g,sprites.mist,x,32+10*Math.sin(i*7+seed),span*.22,15,fog);
+        }
+      }
+    }
+
+    // Maple leaves occasionally show their edge in the breeze. Petals
+    // follow a gentler arc, settling on the paving or just below the arch.
+    function windfall(g, x, span, count, seed) {
+      if (!sky.effects || (sky.scene !== 'spring' && sky.scene !== 'autumn')) return;
+      const maple = sky.scene === 'autumn';
+      const wind = Math.sin(.73*elapsed) * 3;
+      const colors = maple ? ['#faac36','#d85216','#ffd465'] : ['#ff8eaf','#ffbcc9','#eb6488'];
+      for (let j = 0; j < count; j++) {
+        const i = seed + j, phase = i * 2.39996;
+        // One leaf floats within reach of the sheep before blowing away.
+        const landing = g === east && j === 0;
+        const t = landing ? bankDrift() : (i*.61803+elapsed*(.117+.075*(i*.713%1)))%1;
+        const f = unit(t*1.16);
+        const spin = Math.cos(f*10+phase);
+        const u = landing ? 35 - 16*f + 4*Math.sin(f*6.28) - 10*ease((t-.86)/.14)
+          : x+span*(i*.413%1)+f*(14+wind)+6*Math.sin(f*7+phase);
+        const v = 10+6*(i*.571%1)+f*36+3*Math.sin(f*6.28+phase)*(1-f);
+        g.save();
+        g.globalAlpha *= Math.min(1,t*7,(1-t)*9) * (.9-.26*sky.late);
+        g.translate(u,v);
+        g.rotate(phase+f*(maple ? 7 : 4));
+        g.scale(.49+.51*Math.abs(spin),1);
+        g.fillStyle = colors[i%3];
+        g.beginPath();
+        if (maple) {
+          g.moveTo(-2.3,-.52);
+          g.lineTo(-.86,-.32);
+          g.lineTo(0,-2.86);
+          g.lineTo(.78,-.4);
+          g.lineTo(2.14,-.83);
+          g.lineTo(.47,1.72);
+          g.lineTo(-.55,1.67);
+        } else {
+          g.ellipse(0,0,1.2,2.23,.3,0,Math.PI*2);
+        }
+        g.fill();
+        g.strokeStyle = maple ? '#8c3119aa' : '#bc49778c';
+        g.lineWidth = .46;
+        g.beginPath();
+        g.moveTo(0,maple ? 2.64 : 2);
+        g.lineTo(0,-.86);
+        g.stroke();
+        g.restore();
+      }
+    }
+
+    function firefly(g, x, y, i, radius = 8) {
+      const phase = i * 2.39996;
+      const t = elapsed * (.85 + .08 * (i % 4));
+      const pulse = .5 + .5 * Math.sin(2.18 * t + phase);
+      const lit = .18 + .82 * pulse * pulse;
+      const u = x + 6.8 * Math.sin(.83 * t + phase) + 2.5 * Math.cos(t * 1.72);
+      const v = y + 4.6 * Math.cos(1.19 * t + phase) + 1.4 * Math.sin(t * 2.16);
+      blit(g, sprites.firefly, u, v, radius * (.6 + .28 * pulse), lit * sky.flies);
+      blit(g, sprites.firefly, u, v, radius * .5, (.44 + .56 * pulse) * sky.flies);
+    }
+
+    function hearth() {
+      // The kettle spout projects to (180,44) on the tea-house render.
+      const flicker = .48 + .12 * Math.sin(6 * elapsed) + .07 * Math.sin(11 * elapsed);
+      blit(east, sprites.fire, 186, 49, 10, flicker);
+      blitOval(east, sprites.warm, 186, 54, 10, 2, flicker);
+      for (let i = 0; i < 7; i++) {
+        const t = (elapsed * .37 + i / 7) % 1;
+        const x = 180 - 5 * t + 1.1 * Math.sin(8 * t + elapsed * 2.3);
+        blit(east, sprites.steam, x, 44 - t * 19, 1.6 + t * 3.4, (1 - t) * .9);
+      }
     }
 
     // The stretch under the silk lamps changes length with the composer.
@@ -1300,6 +1489,12 @@
       g.translate(left, 56 * (1 - scale));
       g.scale(scale, scale);
       g.drawImage(pavingCanvas, -1, 56 - depth, pavingW, pavingH);
+      if (sky.scene === 'winter') {
+        // Patches of snow along the back edge leave the busy path clear.
+        for (let i = 8; i < span; i += 34) {
+          blitOval(g, sprites.snow, i, 57 - depth, 12 + 4*Math.cos(i), 1.45, .68);
+        }
+      }
       const lightX = (x - left) / scale;
       bazaar.paint(g, span, lightX);
       if (wireCanvas) {
@@ -1331,6 +1526,13 @@
       }
       if (lightX > -12 && lightX < span + 12) {
         blitOval(g, sprites.warm, lightX + 5 * direction, 53.4, 16, 3.2, .55);
+      }
+      windfall(g, 0, Math.max(1,span-14), Math.min(12,Math.floor(span/48)), 93);
+      weather(g, span, 93);
+      if (sky.flies) {
+        for (let i = 0; i < Math.min(8, Math.floor(span / 74)); i++) {
+          firefly(g, (i + .56) * 74, 33 + 7 * Math.cos(i * 2.7), i + 17, 7);
+        }
       }
       g.restore();
     }
@@ -1426,6 +1628,10 @@
       return value + Math.max(-amount,Math.min(amount,target-value));
     }
 
+    function bankDrift() {
+      return (elapsed*.129+.32)%1;
+    }
+
     // Spread the welcome over a few beats. Only an actual encounter changes
     // the pose: a long answer at the tea house never wakes the west stall.
     function updateBanks(dt) {
@@ -1443,18 +1649,25 @@
       const offeringLight = !compact && stop === 'offer';
       const coming = active && !compact && x > -35 && x < 55;
       const approaching = offeringLight || coming;
-      const target = approaching ? 1 : 0;
+      const drift = sky.effects && !active && !sky.snow ? bankDrift() : 0;
+      const chase = sky.scene === 'autumn' && drift > .66 && drift < .94;
+      const target = approaching || chase ? 1 : 0;
       const walking = Math.abs(target-approach) > .001;
       // Raise the head to spot the light, then lower the muzzle to the wick.
+      // A low-flying firefly visits the ram between lantern journeys.
+      const tracking = sky.flies && !active ? sky.flies*ease((Math.sin(elapsed*.71) - .45) * 2) : 0;
+      const shake = sky.effects && sky.snow && !active ? elapsed % 14 - 6 : -1;
+      const flick = shake >= 0 && shake < .92 ? Math.sin(shake * Math.PI / .92) ** 2 : 0;
       const look = offeringLight ? .67-.65*ease(clock/.7)*ease((offering-clock)/.56) :
-        coming && x > -12 && x < 14 ? .67 : 0;
+        coming && x > -12 && x < 14 ? .67 : .68 * tracking + .82*flick;
       const follow = coming && x >= 19 && x < 49;
-      const sniff = .5-.5*Math.cos(elapsed*1.14);
+      const sniff = sky.scene === 'spring' && drift > .6 ? ease((drift-.6)/.22) :
+        .5-.5*Math.cos(elapsed*1.14);
       nod = toward(nod, walking || follow ? 0 : look ? look :
-        approaching ? 0 : -.88*sniff*sniff, 2.25*dt);
+        approaching ? 0 : -.88*sniff*sniff, (flick ? 4.5 : 2.25)*dt);
       glance = toward(glance, follow ? 1 : 0, dt*2.1);
       if (Math.abs(nod) < .1 && glance < .1) {
-        approach = toward(approach, target, dt*(approaching ? 1.04 : .64));
+        approach = toward(approach, target, dt*(approaching || chase ? 1.04 : .64));
       }
 
       compactVisitor.path = (compactVisitor.path + dt*16*pace) % (2*legLength);
@@ -1490,7 +1703,6 @@
     }
 
     function lanternStall(compact) {
-      west.clearRect(114, 16, 142, 40);
       // Normally the three are taking turns looking at the wares.
       const lift = Math.max(ease(greeting*1.7), .42+.38*Math.sin(1.36*elapsed));
       const jade = Math.max(ease((greeting-.21)*1.45), .21+.2*Math.sin(.97*elapsed-1));
@@ -1516,6 +1728,27 @@
       if (compact) person(west,{x:232,y:54.2,size:.94,row:9,frame:Math.round(15*greeting)});
     }
 
+    function westBank(compact) {
+      west.clearRect(0, 0, 256, 56);
+      const small = compact && tower.parentElement.clientWidth < 256;
+      tag(tower,'booth',small ? sky.scene : 'lantern');
+      if (small) {
+        if (props.naturalWidth) west.drawImage(props,512,200,256,24,120,50,58,6);
+        bazaar.compact(west);
+      } else {
+        lanternStall(compact);
+      }
+      if (sky.scene === 'autumn') glow(west,114,44,8,.34*sky.lamps);
+      windfall(west, 90, 127, 4, 35);
+      weather(west, 245, 35);
+      if (sky.flies) {
+        firefly(west, 8, 39, 7);
+        firefly(west, 114, 19, 8);
+        firefly(west, 121, 35, 9);
+        firefly(west, 224, 27, 10);
+      }
+    }
+
     function riverbank() {
       // Leave the animal in front of its keeper, behind the lamp bearer.
       const beckon = Math.max(.21+.19*Math.sin(elapsed*1.49+.9),ease(approach));
@@ -1530,7 +1763,18 @@
           Math.round(15*(row === 3 ? glance : Math.abs(nod)));
         shadow(east,x,54,9);
         east.drawImage(ram,frame*160,row*128,160,128,x-20,26.3,40,32);
-        if (nod > 0) glow(east,x-12,40,7,.29*nod);
+        if (nod > 0 && (sky.scene === 'classic' || pace)) glow(east,x-12,40,7,.29*nod);
+        if (sky.effects && sky.snow && !pace) {
+          // A quick flick of the ears scatters the flakes on the wool.
+          const age = elapsed % 14 - 6.28;
+          for (let i = 0; i < 6 && age < 1.2; i++) {
+            const t = clamp(age - i * .035);
+            const dx = (i - 2.5) * (2 + 5 * t);
+            const y = 40.33 + .66*Math.cos(2.33*i) - (20 + i * 3) * t + 46 * t * t;
+            const settled = age < 0 ? ease(-age / (4 + i)) : 1;
+            blit(east, sprites.snow, x + dx, y, 1.25 + (i%3)*.27, .74 * settled * (1 - t));
+          }
+        }
         tag(bridge,'ram',walking ? 'step' : row === 3 ? 'watch' :
           nod > .35 || stop === 'offer' ? 'curious' : 'rest');
       }
@@ -1560,7 +1804,7 @@
       const walking = leg < crossingLength && (visitor.row !== 0 || pace > .15);
       const row = visitor.row + (walking ? Number(back) : 2);
       const frame = walking ? Math.round(track/(14.55*size)*16)%16 : Math.round(facing*15);
-      return {x,y,depth,row,frame,size,courtesy,back};
+      return {x,y,depth,row,frame,size,courtesy,back,facing};
     }
 
     function person(g, { x, y, size, row, frame, doorway = 0 }) {
@@ -1590,6 +1834,53 @@
     }
 
     const crowd = [];
+
+    function dressVisitor(v) {
+      // The bridge visitor's hand holds the parasol clear of the railing.
+      // Keep her face visible when turning, or when making way for the light.
+      const facing = 1-2*v.facing;
+      const stride = v.row % 3 === 2 ? 0 : Math.sin(v.frame * Math.PI / 8);
+      const x = v.x + 4.6*facing*v.size, y = v.y - (14+.35*stride*stride)*v.size;
+      if (sky.rain > .38) {
+        prop(east,0,x,y,1.03*v.size,22,-.16*facing+.014*stride);
+      } else if (sky.scene === 'summer' && sky.night < .65) {
+        const sway = sky.effects ? Math.sin(elapsed*4.5) : 0;
+        prop(east,2,x,y+.8,.45*v.size,27,facing*(.68+.43*sway));
+      } else if (sky.festival === 'moon' || sky.festival === 'lantern') {
+        prop(east,1,x,y,.49*v.size,4,.09*stride,facing>0);
+        glow(east,x,y+7,7,.62*sky.lamps);
+      }
+    }
+
+    function festivalLights() {
+      if (sky.festival === 'stars') {
+        // Two lights meet above the arch on the seventh night.
+        const gap = 4 + 20*(.5+.5*Math.cos(elapsed*.62));
+        for (const side of [-1,1]) {
+          const x = 92+gap*side, y = 9+gap*.16;
+          blit(east, sprites.gold, x,y,7,.62*sky.night);
+          blit(east, sprites.snow, x,y,2.6,sky.night);
+        }
+      } else if (sky.festival === 'dragon') {
+        // Dragon Boat Festival: a palm-sized boat crossing under the arch.
+        const t = (elapsed*.059+.5)%1;
+        east.save();
+        east.translate(67+50*t,53.5+.36*Math.sin(elapsed*4));
+        east.globalAlpha = Math.min(1, t*6, (1-t)*6);
+        east.fillStyle = '#c54318';
+        east.beginPath();
+        east.moveTo(-12,-2); east.lineTo(-8,1); east.lineTo(8,1);
+        east.lineTo(11,-4); east.lineTo(6,-2); east.fill();
+        east.fillStyle = '#ffca53';
+        east.fillRect(8,-5,5,2.4);
+        for (let i = -7; i <= 6; i += 3) {
+          east.fillRect(i,-3,2,1.4);
+          east.fillRect(i+Math.cos(elapsed*5),-.5,.68,2.2);
+        }
+        east.restore();
+      }
+    }
+
     function paint() {
       if (!ready) return;
       const midVisible = !passage.hasAttribute('data-obstructed');
@@ -1605,6 +1896,7 @@
           direction > 0 && layout && !layout.hidden ? ease((road-layout.length+join-148)/11) : 0;
         if (!crossing) doors(open, stop === 'inside' ? 1 : 0);
         teaHouse();
+        if (sky.scene === 'winter') hearth();
         riverbank();
         crowd.length = 0;
         let yielding = false;
@@ -1630,13 +1922,27 @@
             const carried = person(east,v);
             if (carried) light = carried;
           }
+          if (v.row >= 3 && v.row < 6 && !v.courtesy) dressVisitor(v);
         }
         east.globalAlpha = 1;
         east.drawImage(sheet, 0, 1536, 576, 128, 0, 24, 144, 32);
         if (crossing) doors(open, bearer?.doorway || 0);
         // The rail catches the warm pool from the moving lantern.
         if (light && !crossing) glow(east, light.x, light.y-2, 8, .17 + .24*pace);
-        if (pace) {
+        if (sky.festival) festivalLights();
+        windfall(east, 14, 62, 10, 3);
+        weather(east, 251, 3);
+        if (sky.flies) {
+          const watch = Math.sin(elapsed * .71);
+          firefly(east, 18, 32 - 6 * watch, 1, 10);
+          firefly(east, 32, 16, 2);
+          firefly(east, 53, 25, 3, 9);
+          firefly(east, 78, 14, 4);
+          firefly(east, 94, 44, 5, 9);
+          firefly(east, 107, 16, 6, 10);
+          firefly(east, 128, 29, 12);
+          firefly(east, 226, 36, 13);
+        } else if (pace && sky.scene === 'classic') {
           for (let i = 0; i < 7; i++) {
             const age = (elapsed*.34 + i*.618) % 1;
             const x = 33 + (i*19)%40 + 18*age + 4*Math.sin(7*age+i);
@@ -1653,10 +1959,10 @@
           }
         }
       }
-      if (westVisible) lanternStall(compact);
+      if (westVisible) westBank(compact);
     }
 
-    const bazaar = createBazaar(passage, sheet, glow, paint, sprites, sky);
+    const bazaar = createBazaar(passage, sheet, glow, paint, sprites, sky, prop);
     sheet.onload = () => {
       ready = Boolean(east && west && street);
       paint();
@@ -1664,6 +1970,8 @@
     sheet.src = '/src/runtime/walkers.webp';
     props.onload = () => { rebuildLaneCache(); paint(); };
     neighbors.onload = ram.onload = paint;
+    accessories.onload = paint;
+    accessories.src = '/src/runtime/season-props.webp';
     props.src = '/src/runtime/lane.webp';
     neighbors.src = '/src/runtime/neighbors.webp';
     ram.src = '/src/runtime/ram-poses.webp';
@@ -1688,6 +1996,8 @@
         if (busy && layout && !layout.hidden) departed = true;
         if (layout && !layout.hidden && !passage.hasAttribute('data-obstructed')) {
           bazaar.tick(dt,busy);
+        } else if ((!layout || layout.hidden) && sky.scene !== 'classic') {
+          bazaar.tick(dt,busy,true);
         }
         pace = toward(pace,busy ? 1 : 0,dt*(busy ? 3.5 : 2.7));
         advance(dt);
@@ -1695,18 +2005,72 @@
         paint();
       },
       destroy() {
-        sheet.onload = props.onload = neighbors.onload = ram.onload = null;
+        sheet.onload = props.onload = neighbors.onload = ram.onload = accessories.onload = null;
         laneCache = null;
         bazaar.destroy();
       }
     };
   }
 
-  // Each two-hour watch is centred on an even hour. Only the festival
-  // countdown uses Beijing time. The street keeps the viewer's civil time.
+  // Seasons and watches keep local civil time. Festival events and the
+  // existing Spring Festival countdown share the same Beijing day.
+  const DAY_MS = 86400000;
+  const DINGWEI = Date.UTC(2027, 1, 6) / DAY_MS;
+  const beijingDay = ms => Math.floor((ms + 8 * 3600000) / DAY_MS);
   const WATCHES = ['zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai'];
   const TABLETS = ['子夜留灯', '丑时更深', '寅时将晓', '卯时初市', '辰时朝食', '巳时花市',
     '午时正阳', '未时茶香', '申时斜照', '酉时掌灯', '戌时夜市', '亥时归家'];
+  const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
+  const VERSES = {
+    spring: ['春夜留灯','花影更深','春山欲晓','桃花初市','春笋朝食','花开满街',
+      '春日融融','花间煮茶','燕过小桥','花下掌灯','桃花灯市','踏春归家'],
+    summer: ['荷塘留灯','柳岸流萤','荷风将晓','荷露初市','柳下朝食','新荷上市',
+      '瓜甜日长','柳荫凉茶','摇扇纳凉','荷塘掌灯','夏夜流萤','提灯听蝉'],
+    autumn: ['秋夜留灯','桂影更深','秋山将晓','金叶初市','栗香朝食','金桂满街',
+      '秋高气爽','桂花入茶','秋阳照桥','金风掌灯','桂香满街','月下归家'],
+    winter: ['寒夜留灯','炉火未眠','寒梅将晓','寒梅初市','热笼朝食','炉边暖手',
+      '冬日暖阳','围炉煮茶','梅影斜阳','暖炉掌灯','冬夜听雪','踏雪归家'],
+  };
+  const FESTIVAL_SIGNS = { lantern: '上元灯会', dragon: '端午安康', stars: '七夕鹊桥', moon: '中秋月圆' };
+  function festivalOn(day) {
+    // Some host ICU versions place the first lunar month one day late.
+    // Anchor its fifteenth day to the same New Year as the gate plaque.
+    if (Math.abs(day - DINGWEI) < 30) return day === DINGWEI + 14 ? 'lantern' : '';
+    try {
+      // Read the calendar once per civil day. A leap month is not a second festival.
+      const lunar = new Intl.DateTimeFormat('en-u-ca-chinese', { month:'numeric', day:'numeric', timeZone:'UTC' });
+      if (lunar.resolvedOptions().calendar !== 'chinese') return '';
+      const parts = lunar.formatToParts(day * DAY_MS);
+      const key = ['month','day'].map(id => parts.find(p => p.type === id)?.value).join('/');
+      return ({'1/15':'lantern','5/5':'dragon','7/7':'stars','8/15':'moon'})[key] || '';
+    } catch { return ''; }
+  }
+
+  function weatherFor(scene, watch, day, setting) {
+    if (scene === 'classic') return 'clear';
+    if (['clear','mist','rain','snow'].includes(setting)) return setting;
+    // A repeatable local forecast. Reopening a conversation in the same
+    // watch never rolls the weather again. Keep the two signature nights.
+    const roll = ((day * 37 + watch * 23) % 100 + 100) % 100;
+    if (scene === 'winter') return watch === 10 || roll < 54 ? 'snow' : 'clear';
+    if (scene === 'spring' && watch === 3) return 'rain';
+    if ((scene === 'autumn' || scene === 'spring') && watch >= 2 && watch <= 4 && roll < 68) return 'mist';
+    if (watch === 10 && scene !== 'spring') return 'clear';
+    if (scene === 'summer') return watch >= 6 && watch <= 8 && roll < 35 ? 'rain' : 'clear';
+    return roll < (scene === 'spring' ? 32 : 13) ? 'rain' : 'clear';
+  }
+
+  function watchTitle(sky, watch) {
+    if (sky.scene === 'classic') return TABLETS[watch];
+    if (sky.weather === 'rain' && watch === 3) return sky.scene === 'spring' ? '春雨初市' : '雨中初市';
+    if (sky.weather === 'mist' && watch >= 2 && watch <= 4) return '雾绕石桥';
+    if (watch === 10) {
+      if (sky.weather === 'rain') return sky.scene === 'spring' ? '杏花微雨' : '灯下听雨';
+      if (sky.scene === 'winter' && sky.weather !== 'snow') return '围炉夜话';
+      if (sky.scene === 'summer' && !sky.fliesEnabled) return '荷塘月色';
+    }
+    return VERSES[sky.scene][watch];
+  }
   const unit = x => Math.max(0, Math.min(1, x));
   const smooth = t => t * t * (3 - 2 * t);
   const mix = (a, b, t) => a + (b - a) * t;
@@ -1716,24 +2080,34 @@
     const wave = smooth(unit((sky.lamps - .25 - position * .48) / .27));
     return mix(sky.lamps, .25 + .75 * wave, sky.dusk);
   }
-  function marketLight(hour) {
-    const rise = (a, b) => smooth(unit((hour - a) / (b - a)));
-    const between = (a, b, c, d) => rise(a, b) - rise(c, d);
-    const night = 1 - between(4.65, 6, 18, 19.8);
+  function marketLight(hour, sky) {
+    const rise = (a, b, t = hour) => smooth(unit((t - a) / (b - a)));
+    const between = (a, b, c, d, t) => rise(a, b, t) - rise(c, d, t);
+    // Lengthen summer daylight and bring winter dusk forward. The actual
+    // watch, hours of quiet feedback and shoppers' errands stay on civil time.
+    const shift = ({spring:.12, summer:.58, autumn:-.22, winter:-.68})[sky.scene] || 0;
+    const solar = hour + shift * Math.sin(hour * Math.PI / 12);
+    const night = 1 - between(4.65, 6, 18, 19.8, solar);
     const late = 1 - between(4.4, 6, 21.1, 23);
-    const sun = unit((hour - 5.5) / 13.25);
+    const sun = unit((solar - 5.5) / 13.25);
+    const rain = Number(sky.weather === 'rain'), snow = Number(sky.weather === 'snow');
+    const mist = Number(sky.weather === 'mist');
+    const cloud = .48 * rain + .26 * snow + .62 * mist;
+    const steam = ({spring:1.05,summer:.77,autumn:1.18,winter:1.84})[sky.scene] || 1;
+    const stars = sky.scene === 'summer' || sky.festival === 'stars' ? 1 : between(.1, 1.8, 2.6, 4.75);
     return {
-      night, late,
-      stars: between(.1, 1.8, 2.6, 4.75),
-      firstLight: between(2.7, 4.85, 5, 6.25),
-      dawn: between(4.5, 5.8, 6.2, 11.5),
-      dusk: between(12.5, 18.15, 18.5, 20.2),
+      night, late, rain, snow, mist, cloud,
+      flies: sky.fliesEnabled ? night * (1 - .48 * late) : 0,
+      stars: stars * (1 - cloud),
+      firstLight: between(2.7, 4.85, 5, 6.25, solar),
+      dawn: between(4.5, 5.8, 6.2, 11.5, solar),
+      dusk: between(12.5, 18.15, 18.5, 20.2, solar),
       sunX: .119 + sun * .084,
       sunY: .72 - .44 * Math.sin(sun * Math.PI),
-      lamps: 1 - .75 * between(5, 6.75, 17.15, 18.85) - .09 * late,
+      lamps: 1 - (.75 - cloud * .29) * between(5, 6.75, 17.15, 18.85, solar) - .09 * late,
       crowd: .27 + .55 * between(5.25, 8, 21, 22.95) + .18 * between(17, 19, 21, 22.25),
-      tempo: 1 - .38 * late,
-      steam: .84 + .41 * between(5, 5.8, 8, 10),
+      tempo: (1 - .38 * late) * (sky.scene === 'winter' ? .92 : 1) + .045 * rain,
+      steam: Math.min(1.82, steam * (.84 + .41 * between(5, 5.8, 8, 10))),
     };
   }
 
@@ -1755,9 +2129,16 @@
       return 'rgb(' + channels.join(',') + ')';
     };
     if (night < 1) {
-      const top = tone(0x659db4, 0xba8f98, 0xa54f53);
+      const colors = {
+        spring: [0x8ccac1, 0xe1a5ad, 0x3a7262],
+        summer: [0x529ec6, 0xbcaaa3, 0x145365],
+        autumn: [0x80a6b9, 0xe7b27a, 0x80452D],
+        winter: [0xabc4da, 0xcab3c1, 0x496084],
+        classic: [0x659db4, 0xba8f98, 0x265064],
+      }[sky.scene];
+      const top = tone(colors[0], colors[1], 0xa54f53);
       const haze = tone(0xfff1cc, 0xffdc9e, 0xffb04e);
-      const ink = tone(0x265064, 0x75495b, 0x673141);
+      const ink = tone(colors[2], 0x75495b, 0x673141);
       const wash = g.createLinearGradient(0, 0, 0, h * .84);
       wash.addColorStop(0, top);
       wash.addColorStop(.69, tone(0xc5dfda, 0xffc993, 0xfa8145));
@@ -1771,7 +2152,7 @@
       halo.addColorStop(1, '#ffdc8d00');
       g.fillStyle = halo;
       g.fillRect(0, 0, w, h);
-      g.globalAlpha = unit(1 - night * 2);
+      g.globalAlpha = unit(1 - night * 2) * (1 - sky.cloud);
       g.fillStyle = '#ffffdf';
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
@@ -1865,10 +2246,21 @@
       }
       g.globalAlpha = 1;
     }
+    if (sky.cloud > 0) {
+      const cloud = g.createLinearGradient(0, 0, 0, h);
+      cloud.addColorStop(0, '#68849d');
+      cloud.addColorStop(.63, '#e9edef');
+      cloud.addColorStop(1, '#7d98a355');
+      g.globalAlpha = sky.cloud * (1 - .54 * night);
+      g.fillStyle = cloud;
+      g.fillRect(0, 0, w, h);
+      g.globalAlpha = 1;
+    }
   }
 
   function createMarketClock(stage, frieze, horizon, motion) {
     let minute = -1, selected, from, target, elapsed = 1, waiting = false;
+    let calendarDay, festival;
     const sky = {};
     function paint() {
       sky.keep = sky.late * (waiting ? 1 : .4);
@@ -1884,7 +2276,9 @@
         1 - daylight * .48 + amber * .36, 6 * daylight - 9 * amber));
       stage.style.setProperty('--cny-fair', tint(1 + daylight * .18,
         1 - daylight * .49 + amber * .42, 7 * daylight - 9 * amber));
-      stage.style.setProperty('--cny-blue', String(late * (.2 + .18 * sky.stars - .16 * sky.firstLight)));
+      const moonlight = sky.scene === 'classic' ? late * (.2 + .18 * sky.stars - .16 * sky.firstLight) :
+        night * ({spring:.29, summer:.44, autumn:.38, winter:.52})[sky.scene];
+      stage.style.setProperty('--cny-blue', String(moonlight));
       paintHorizon(horizon, sky);
     }
     function advance(dt) {
@@ -1894,19 +2288,41 @@
       for (const key in target) sky[key] = mix(from[key], target[key], p);
       paint();
     }
-    function update(setting) {
+    function update({ marketHour: setting, marketScene, marketWeather, seasonEffects }) {
       const now = new Date();
+      const month = now.getMonth();
+      const day = Date.UTC(now.getFullYear(), month, now.getDate()) / DAY_MS;
+      const bjDay = beijingDay(now.getTime());
+      if (bjDay !== calendarDay) {
+        festival = festivalOn(bjDay);
+        calendarDay = bjDay;
+      }
+      const auto = marketScene !== 'classic' && !SEASONS.includes(marketScene);
+      const scene = auto ? SEASONS[Math.floor(((month + 10) % 12) / 3)] : marketScene;
       const local = now.getHours() * 60 + now.getMinutes();
       const manual = WATCHES.indexOf(setting);
       const index = manual < 0 ? Math.floor((local + 60) / 120) % 12 : manual;
       const nextMinute = manual < 0 ? local : manual * 120;
-      const changed = nextMinute !== minute || selected !== setting;
-      if (nextMinute !== minute) {
-        const animate = minute >= 0 && selected !== setting && !motion.matches;
+      const weather = weatherFor(scene, index, day, marketWeather);
+      const effects = seasonEffects !== false && scene !== 'classic';
+      const holiday = auto ? festival : '';
+      const changeScene = sky.scene !== scene || sky.auto !== auto || sky.weather !== weather ||
+        sky.effects !== effects || sky.festival !== holiday;
+      const changed = changeScene || nextMinute !== minute || selected !== setting;
+      if (changeScene || nextMinute !== minute) {
+        const animate = minute >= 0 && (changeScene || selected !== setting) && !motion.matches;
         minute = nextMinute;
+        if (changeScene) {
+          sky.scene = stage.dataset.scene = frieze.dataset.scene = scene;
+          sky.weather = stage.dataset.weather = weather;
+          sky.festival = stage.dataset.festival = holiday;
+          sky.auto = auto;
+          sky.effects = effects;
+          sky.fliesEnabled = effects && scene === 'summer' && weather !== 'rain' && weather !== 'snow';
+        }
         sky.quiet = minute >= 22 * 60 || minute < 5 * 60;
         if (!sky.quiet) waiting = false;
-        target = marketLight(minute / 60);
+        target = marketLight(minute / 60, sky);
         stage.dataset.hour = WATCHES[index];
         elapsed = animate ? 0 : 1;
         if (animate) {
@@ -2334,7 +2750,8 @@
 
   root.__agCny27VoxelFactory = function createLanternComposer(options = {}) {
     const doc = root.document;
-    const config = { enabled: true, lightWarmBackground: true, marketHour: 'auto', ...options.config };
+    const config = { enabled: true, lightWarmBackground: true, marketHour: 'auto', marketScene: 'auto',
+      marketWeather: 'auto', seasonEffects: true, ...options.config };
     const motion = root.matchMedia('(prefers-reduced-motion: reduce)');
     const style = doc.createElement('style');
     style.id = STYLE_ID;
@@ -2383,7 +2800,7 @@
       garden = layer(frieze, 'garden');
       layer(garden, 'roofs');
       marketClock = createMarketClock(stage, frieze, horizon, motion);
-      marketClock.update(config.marketHour);
+      marketClock.update(config);
       passage = layer(frieze, 'passage', 'canvas');
       garland = createGarland(layer(garden, 'garland', 'canvas'), motion, config, sprites);
       const walkers = createWalkers(layer(garden, 'walkers', 'canvas'),
@@ -2393,19 +2810,20 @@
 
     function updateTime(force = false) {
       const now = Date.now();
-      const changed = marketClock.update(config.marketHour);
+      const changed = marketClock.update(config);
       if (changed && motion.matches) litState(true);
       if (!force && !changed && now < nextTabletAt) return;
       // Count civil days in China, including when a window stays open overnight.
-      const day = 86400000;
-      const bj = now + 8 * 3600000;
-      const bjDay = Math.floor(bj / day);
-      nextTabletAt = (bjDay + 1) * day - 8 * 3600000;
-      const days = Date.UTC(2027, 1, 6) / day - bjDay;
+      const bjDay = beijingDay(now);
+      nextTabletAt = (bjDay + 1) * DAY_MS - 8 * 3600000;
+      const days = DINGWEI - bjDay;
       // The automatic plaque returns to the current watch after Lantern Festival.
-      const festival = !WATCHES.includes(config.marketHour) && days >= -14;
-      const label = festival ? (days > 0 ? String(days) : days === 0 ? '新春大吉' : '喜气洋洋')
-        : TABLETS[WATCHES.indexOf(stage.dataset.hour)];
+      const sky = marketClock.sky;
+      const automatic = !WATCHES.includes(config.marketHour);
+      const greeting = automatic && FESTIVAL_SIGNS[sky.festival];
+      const festival = !greeting && automatic && (sky.auto || sky.scene === 'classic') && days >= -14;
+      const label = greeting || (festival ? (days > 0 ? String(days) : days === 0 ? '新春大吉' : '喜气洋洋')
+        : watchTitle(sky, WATCHES.indexOf(stage.dataset.hour)));
       if (tablet.firstElementChild.dataset.value === label) return;
       tablet.firstElementChild.dataset.value = label;
       tablet.toggleAttribute('data-counting', festival && days > 0);

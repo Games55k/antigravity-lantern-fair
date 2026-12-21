@@ -78,7 +78,39 @@ def pinwheel(hand, yaw, angle):
         m.ell('Pin',(0,-1,0),(.48,.43,.48),mat('#fff0a3',glow=.44))
 
 
-def pose(row, column, yaw, step=None):
+def winter_wrap(child, sway, rise, phase, walking):
+    """Follow the shoulder motion before the rig scales the child's torso."""
+    cream = mat('#fff3da',.92,glow=.19)
+    red = mat('#e33124',.79,glow=.45)
+    gold = mat('#ffbb44',.48,glow=.22)
+    def ring(h,w,d):
+        return [(SIZE*(sway+w*cos(i*tau/24)), SIZE*d*sin(i*tau/24),
+                 SIZE*(h+rise+.008*cos(2*i*tau/24))) for i in range(24)]
+    if not child:
+        m.rings('Plum cape',[ring(.655,.184,.127), ring(.72,.166,.109),
+                             ring(.764,.145,.089),ring(.805,.078,.066)],mat('#b82239',glow=.22))
+        m.rings('Fur hem',[ring(.644,.17,.124),ring(.661,.19,.13),ring(.683,.183,.124)],cream)
+        m.ell('Clasp',(sway*SIZE,-2.85,SIZE*(.701+rise)),(.58,.38,.58),gold)
+    m.rings('Winter collar',[ring(.742,.102,.087),ring(.77,.142,.113),
+                             ring(.805,.124,.101),ring(.831,.074,.082)],red if child else cream)
+    if child:
+        # The two scarf tails lag the stride, well clear of the pinwheel.
+        for side in (-1,1):
+            sections = []
+            for j in range(10):
+                u = j/9
+                drift = .059*u*sin(phase-2.5*u) if walking else 0
+                a = sway+.053*side+.025*sin(phase-3*u)*u
+                b = .084+.26*u + .06*u*side
+                h = .778+rise-.153*u-.052*side*u+drift
+                sections.append([(SIZE*(a+.047*cos(t)),SIZE*b,SIZE*(h+.039*sin(t)))
+                                 for t in (k*tau/8 for k in range(8))])
+            m.rings('Scarf tail',sections[:-2],red)
+            m.rings('Scarf trim',sections[-3:-1],gold)
+            m.rings('Scarf tip',sections[-2:],red)
+
+
+def pose(row, column, yaw, step=None, *, winter=False):
     x = WIDTH*(column+.5)
     z = (SHEET_HEIGHT-HEIGHT*row-28)/cos(tilt)
     phase = tau*(step or 0)
@@ -89,6 +121,8 @@ def pose(row, column, yaw, step=None):
     with m.group('Child' if child else 'Shopper', x, 0, z, yaw):
         m.child = child
         figure(m, 0, 0, SIZE, 'merchant' if child else 'lady', step=step)
+        if winter:
+            winter_wrap(child, sway, rise, phase, step is not None)
         m.child = False
         # Same wrist coordinates as the outward sleeve in figures.figure.
         hand = (SIZE*(.201+sway), SIZE*(-.236-.05*swing),
@@ -109,16 +143,18 @@ def pose(row, column, yaw, step=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--out', type=Path, default=Path('src/runtime/shoppers.webp'))
+    parser.add_argument('--out', type=Path)
+    parser.add_argument('--winter', action='store_true')
     args = parser.parse_args()
+    out = args.out or Path('src/runtime/shoppers-winter.webp' if args.winter else 'src/runtime/shoppers.webp')
     setup(WIDTH*FRAMES, SHEET_HEIGHT, 4, 28)
     for base in (0,3):
         for i in range(FRAMES):
-            pose(base, i, FACING, i/FRAMES)
-            pose(base+1, i, -FACING, i/FRAMES)
-            pose(base+2, i, FACING*(1-2*i/(FRAMES-1)))
+            pose(base, i, FACING, i/FRAMES, winter=args.winter)
+            pose(base+1, i, -FACING, i/FRAMES, winter=args.winter)
+            pose(base+2, i, FACING*(1-2*i/(FRAMES-1)), winter=args.winter)
     m.finish()
-    scene.render.filepath = str(args.out.resolve())
+    scene.render.filepath = str(out.resolve())
     bpy.ops.render.render(write_still=True)
 
 

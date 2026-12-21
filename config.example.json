@@ -1,5 +1,8 @@
 {
   "enabled": true,
+  "marketScene": "auto",
+  "marketWeather": "auto",
+  "seasonEffects": true,
   "marketHour": "auto",
   "lightWarmBackground": true,
   "sparksEnabled": true,

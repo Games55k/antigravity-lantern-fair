@@ -1379,6 +1379,28 @@ test('Market hour defaults to local time and accepts only the twelve fixed hours
   }
 });
 
+test('Season, weather and seasonal effects are independent of the market clock', () => {
+  const defaults = normalizeConfig();
+  assert.equal(defaults.marketScene, 'auto');
+  assert.equal(defaults.marketWeather, 'auto');
+  assert.equal(defaults.seasonEffects, true);
+  for (const marketScene of ['auto', 'spring', 'summer', 'autumn', 'winter', 'classic']) {
+    for (const marketWeather of ['auto', 'clear', 'mist', 'rain', 'snow']) {
+      const season = normalizeConfig({ marketScene }, { ...defaults, marketHour: 'you' });
+      const weather = normalizeConfig({ marketWeather, seasonEffects: false }, season);
+      assert.deepEqual(weather, { ...defaults, marketScene, marketWeather, seasonEffects: false, marketHour: 'you' });
+      assert.deepEqual(normalizeConfig({ marketHour: 'auto' }, weather), { ...weather, marketHour: 'auto' });
+      assert.deepEqual(normalizeConfig({ marketWeather: 'auto', seasonEffects: true }, weather), season);
+    }
+  }
+  const fixed = normalizeConfig({ marketScene: 'summer', marketWeather: 'rain', seasonEffects: false });
+  for (const bad of ['winter ', 'typhoon', null, 0, {}, ['summer'], ['snow'], 'true']) {
+    const patch = { marketScene: bad, marketWeather: bad, seasonEffects: bad };
+    assert.deepEqual(normalizeConfig(patch), defaults);
+    assert.deepEqual(normalizeConfig(patch, fixed), fixed);
+  }
+});
+
 test('Sidecar settings panel server persists config, wakes daemon, triggers firework, and enforces loopback origin security', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-panel-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -1412,6 +1434,14 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   const htmlText = await htmlRes.text();
   assert.ok(htmlText.includes('白天暖色背景'));
   assert.ok(htmlText.includes('灯市十二时辰'));
+  assert.ok(htmlText.includes('四季上元'));
+  for (const scene of ['auto', 'spring', 'summer', 'autumn', 'winter', 'classic']) {
+    assert.ok(htmlText.includes(`name="marketScene" value="${scene}"`));
+  }
+  for (const weather of ['auto', 'clear', 'mist', 'rain', 'snow']) {
+    assert.ok(htmlText.includes(`name="marketWeather" value="${weather}"`));
+  }
+  assert.ok(htmlText.includes('data-key="seasonEffects"'));
   assert.equal((await fetch(`${base}/panel.css`)).status, 200);
   assert.equal((await fetch(`${base}/panel.js`)).status, 200);
   assert.equal((await fetch(`${base}/logo.svg`)).status, 200);
@@ -1421,6 +1451,9 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   assert.equal(stateRes.status, 200);
   const stateJson = await stateRes.json();
   assert.equal(stateJson.config.lightWarmBackground, true);
+  assert.equal(stateJson.config.marketScene, 'auto');
+  assert.equal(stateJson.config.marketWeather, 'auto');
+  assert.equal(stateJson.config.seasonEffects, true);
   assert.equal(stateJson.config.marketHour, 'auto');
   assert.equal(stateJson.status.attachedWindows, 2);
 
@@ -1428,16 +1461,25 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   const patchRes = await fetch(`${base}/api/config`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: base },
-    body: JSON.stringify({ marketHour: 'you', lightWarmBackground: false, sparksEnabled: false, targetFps: 45 }),
+    body: JSON.stringify({
+      marketScene: 'spring', marketWeather: 'rain', seasonEffects: false, marketHour: 'you',
+      lightWarmBackground: false, sparksEnabled: false, targetFps: 45,
+    }),
   });
   assert.equal(patchRes.status, 200);
   const patchJson = await patchRes.json();
+  assert.equal(patchJson.config.marketScene, 'spring');
+  assert.equal(patchJson.config.marketWeather, 'rain');
+  assert.equal(patchJson.config.seasonEffects, false);
   assert.equal(patchJson.config.marketHour, 'you');
   assert.equal(patchJson.config.lightWarmBackground, false);
   assert.equal(patchJson.config.sparksEnabled, false);
   assert.equal(patchJson.config.targetFps, 45);
   assert.equal(wakeCalls, 1);
   assert.equal(readConfig(cfgPath).lightWarmBackground, false);
+  assert.equal(readConfig(cfgPath).marketScene, 'spring');
+  assert.equal(readConfig(cfgPath).marketWeather, 'rain');
+  assert.equal(readConfig(cfgPath).seasonEffects, false);
   assert.equal(readConfig(cfgPath).marketHour, 'you');
 
   // POST /api/firework
@@ -1458,6 +1500,9 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   });
   assert.equal(resetRes.status, 200);
   assert.deepEqual((await resetRes.json()).config, DEFAULT_CONFIG);
+  assert.equal(readConfig(cfgPath).marketScene, 'auto');
+  assert.equal(readConfig(cfgPath).marketWeather, 'auto');
+  assert.equal(readConfig(cfgPath).seasonEffects, true);
   assert.equal(readConfig(cfgPath).marketHour, 'auto');
   assert.equal(wakeCalls, 2);
 

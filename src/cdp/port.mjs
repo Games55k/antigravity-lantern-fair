@@ -70,6 +70,9 @@ export function readCdpPort(portFile = resolvePortFile(), env = process.env, fal
 
 export const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
+  marketScene: 'auto',
+  marketWeather: 'auto',
+  seasonEffects: true,
   marketHour: 'auto',
   lightWarmBackground: true,
   sparksEnabled: true,
@@ -80,10 +83,13 @@ export const DEFAULT_CONFIG = Object.freeze({
   pollIntervalMs: 2000,
 });
 
+const MARKET_SCENES = new Set(['auto', 'spring', 'summer', 'autumn', 'winter', 'classic']);
+const MARKET_WEATHER = new Set(['auto', 'clear', 'mist', 'rain', 'snow']);
 const MARKET_HOURS = new Set(['auto', 'zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai']);
 
 const BOOLEAN_CONFIG_KEYS = [
   'enabled',
+  'seasonEffects',
   'lightWarmBackground',
   'sparksEnabled',
   'fireworksEnabled',
@@ -108,6 +114,8 @@ export function normalizeConfig(raw = {}, base = DEFAULT_CONFIG) {
     for (const key of BOOLEAN_CONFIG_KEYS) {
       if (typeof raw[key] === 'boolean') out[key] = raw[key];
     }
+    if (MARKET_SCENES.has(raw.marketScene)) out.marketScene = raw.marketScene;
+    if (MARKET_WEATHER.has(raw.marketWeather)) out.marketWeather = raw.marketWeather;
     if (MARKET_HOURS.has(raw.marketHour)) out.marketHour = raw.marketHour;
     if (raw.targetFps !== undefined && Number.isFinite(Number(raw.targetFps))) {
       out.targetFps = Math.round(Number(raw.targetFps));

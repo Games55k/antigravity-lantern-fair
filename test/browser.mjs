@@ -9,6 +9,46 @@ import {
 const { chromium } = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
+async function checkSidebarButton() {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`<!doctype html><html data-theme="light"><style>
+      body[data-agy-theme] .agy-sidebar-raised {
+        background-color: var(--onyx-raised, #fff);
+        box-shadow: inset 0 0 0 1px #0001, 0 1px 2px #0001;
+      }
+      body[data-agy-theme].dark .agy-sidebar-raised { background-color: #15151a }
+    </style><body data-agy-theme="onyx">
+      <nav data-testid="sidebar-navigation-items">
+        <a href="#" data-testid="new-conversation-button" class="agy-sidebar-raised">+ New Conversation</a>
+        <a href="#" class="agy-sidebar-raised">Plugins</a>
+      </nav></body></html>`);
+    const button = page.getByTestId('new-conversation-button');
+    const background = node => node.evaluate(el => getComputedStyle(el).backgroundColor);
+    const native = await background(button);
+    const bounds = await button.boundingBox();
+    await page.evaluate(buildInjectPayload().expression);
+    assert.equal(await background(button), 'rgb(244, 234, 215)');
+    assert.equal(await background(page.getByText('Plugins')), native);
+    assert.deepEqual(await button.boundingBox(), bounds);
+    await button.hover();
+    assert.equal(await background(button), 'rgb(239, 224, 198)');
+    await page.mouse.down();
+    assert.equal(await background(button), 'rgb(235, 217, 188)');
+    await page.mouse.up();
+    await page.evaluate(() => window.__agCny27Voxel.syncConfig({ lightWarmBackground: false }));
+    assert.equal(await background(button), native);
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'dark';
+      document.body.classList.add('dark');
+      window.__agCny27Voxel.syncConfig({ lightWarmBackground: true });
+    });
+    assert.equal(await background(button), 'rgb(21, 21, 26)');
+  } finally {
+    await page.close();
+  }
+}
+
 // Use the composited frame so the roof filters, canvas lamps and the painting
 // below the street all count. Ignore the light host background and gray shadows.
 async function marketLights(page, street) {
@@ -61,9 +101,12 @@ async function checkMarketHours(markup) {
     const street = page.locator('.ag-cny27-passage');
     const house = page.locator('.ag-cny27-walkers');
     const sign = page.locator('.ag-cny27-days');
-    const select = marketHour => page.evaluate(marketHour =>
-      window.__agCny27Voxel.syncConfig({ marketHour }), marketHour);
+    const sync = patch => page.evaluate(config => window.__agCny27Voxel.syncConfig(config), patch);
+    const select = marketHour => sync({ marketHour });
     const hour = () => stage.getAttribute('data-hour');
+    const scene = () => stage.getAttribute('data-scene');
+    const weather = () => stage.getAttribute('data-weather');
+    const plaque = () => sign.getAttribute('data-value');
     const time = async ms => {
       await page.clock.setSystemTime(midnight + ms);
       await page.clock.runFor(620);
@@ -77,8 +120,9 @@ async function checkMarketHours(markup) {
       await page.clock.runFor(650);
     };
     const sameStreet = await street.elementHandle();
+    assert.equal(await scene(), 'winter');
     assert.equal(await hour(), 'hai');
-    assert.equal(await sign.getAttribute('data-value'), '新春大吉');
+    assert.equal(await plaque(), '新春大吉');
     await page.clock.runFor(800);
     assert.equal(await hour(), 'zi');
     await time(0);
@@ -87,7 +131,93 @@ async function checkMarketHours(markup) {
     assert.equal(await hour(), 'chou');
     await page.locator('.ag-cny27-passage[data-open="3"]').waitFor({ state: 'attached' });
 
+    // The automatic calendar rolls over at local midnight even with a pinned
+    // watch. Construct the boundary in the browser so it follows local DST.
+    const seasons = ['spring','summer','autumn','winter'];
+    await select('shen');
+    for (const [i, season] of seasons.entries()) {
+      const boundary = await page.evaluate(month => +new Date(2027, month, 1), 2 + 3*i);
+      await page.clock.setSystemTime(boundary - 1500);
+      await page.clock.runFor(800);
+      assert.equal(await scene(), seasons[(i+3)%4]);
+      await page.clock.runFor(1500);
+      assert.equal(await scene(), season);
+      assert.equal(await hour(), 'shen');
+    }
+    await select('auto');
+    // Los Angeles is still on February 19 when Beijing begins Lantern Festival.
+    await time(13 * 86400000 + 9 * 3600000);
+    assert.equal(await plaque(), '上元灯会');
+    await time(14 * 86400000);
+    assert.equal(await stage.getAttribute('data-festival'), 'lantern');
+    assert.equal(await plaque(), '上元灯会');
+    await time(15 * 86400000);
+    assert.equal(await stage.getAttribute('data-festival'), '', 'Do not repeat the Lantern Festival');
+    assert.equal(await plaque(), '寒夜留灯');
+    await time(3600000);
+    assert.equal(await stage.getAttribute('data-festival'), '');
+
     const watches = ['zi','chou','yin','mao','chen','si','wu','wei','shen','you','xu','hai'];
+    const evenings = { spring: /^(桃花灯市|杏花微雨)$/, summer: /^夏夜流萤$/,
+      autumn: /^桂香满街$/, winter: /^冬夜听雪$/ };
+    const roofs = new Set(), noons = new Set();
+    for (const season of seasons) {
+      const previous = await hour();
+      await sync({ marketScene: season });
+      assert.equal(await hour(), previous, 'Switching seasons should preserve the active watch');
+      for (const key of watches) {
+        await select(key);
+        assert.equal(await scene(), season);
+        assert.equal(await hour(), key);
+        assert.equal(await street.getAttribute('data-open'), '3', season + ' ' + key);
+        assert.equal((await plaque()).length, 4);
+        if (key === 'wu') noons.add(await page.locator('.ag-cny27-horizon').evaluate(c => c.toDataURL()));
+        if (season === 'spring' && key === 'mao') {
+          assert.equal(await weather(), 'rain');
+          assert.equal(await plaque(), '春雨初市');
+        }
+        if (key === 'xu') {
+          assert.match(await plaque(), evenings[season]);
+          if (season === 'winter') assert.equal(await weather(), 'snow');
+          if (season === 'summer') assert.equal(await weather(), 'clear');
+          for (const [area, pixels] of Object.entries(await marketLights(page, street))) {
+            assert.ok(pixels > 100, `${season} lost the evening lights in ${area}`);
+          }
+        }
+      }
+      // Reduced motion leaves the seasonal scene visible and stationary.
+      const url = await page.locator('.ag-cny27-roofs').first().evaluate(async el => {
+        const img = new Image();
+        img.src = getComputedStyle(el).backgroundImage.slice(5,-2);
+        await img.decode();
+        return img.src;
+      });
+      assert.ok(url.startsWith('data:image/webp;base64,'));
+      roofs.add(url);
+      const frozen = await house.evaluate(c => c.toDataURL());
+      await page.clock.runFor(1200);
+      assert.ok(await house.evaluate((c, frame) => c.toDataURL() === frame, frozen), season);
+    }
+    assert.equal(roofs.size, 4, 'Each season should have its own street render');
+    assert.equal(noons.size, 4, 'Noon scenery should vary between seasons');
+
+    await sync({ marketScene: 'summer', marketHour: 'xu', seasonEffects: false });
+    assert.equal(await plaque(), '荷塘月色');
+    await sync({ seasonEffects: true });
+    assert.equal(await plaque(), '夏夜流萤');
+    for (const marketWeather of ['snow','mist','clear','rain']) {
+      await sync({ marketWeather });
+      assert.equal(await weather(), marketWeather);
+      assert.equal(await scene(), 'summer');
+      assert.equal(await hour(), 'xu');
+    }
+    assert.equal(await plaque(), '灯下听雨');
+    await sync({ marketScene: 'classic', marketHour: 'auto' });
+    assert.equal(await weather(), 'clear');
+    assert.equal(await hour(), 'chou');
+    assert.equal(await plaque(), '新春大吉');
+    await sync({ marketWeather: 'auto' });
+
     const lights = {};
     const landscapes = new Set();
     for (const [i, key] of watches.entries()) {
@@ -99,7 +229,7 @@ async function checkMarketHours(markup) {
         assert.equal(await street.getAttribute('data-shoppers'), key === 'xu' ? '2' : '1', key);
         lights[key] = await marketLights(page, street);
       }
-      assert.ok((await sign.getAttribute('data-value')).startsWith('子丑寅卯辰巳午未申酉戌亥'[i]));
+      assert.ok((await plaque()).startsWith('子丑寅卯辰巳午未申酉戌亥'[i]));
       landscapes.add(await page.locator('.ag-cny27-horizon').evaluate(c => c.toDataURL()));
     }
     for (const [area, evening] of Object.entries(lights.xu)) {
@@ -118,7 +248,7 @@ async function checkMarketHours(markup) {
     assert.equal(await street.getAttribute('data-open'), '3');
     await select('zi');
     assert.equal(await street.getAttribute('data-region'), 'inside');
-    await page.evaluate(() => window.__agCny27Voxel.syncConfig({ fireworksEnabled: false }));
+    await sync({ fireworksEnabled: false });
     await busy(true);
     await busy(false);
     await page.clock.runFor(2500);
@@ -140,6 +270,13 @@ async function checkMarketHours(markup) {
     await busy(true);
     await page.clock.runFor(2600);
     assert.equal(await street.getAttribute('data-region'), 'bridge', 'Night watch leaves the tea house');
+    for (const marketScene of [...seasons, 'classic']) {
+      await sync({ marketScene });
+      await page.clock.runFor(65);
+      assert.equal(await street.getAttribute('data-region'), 'bridge', 'Keep the traveller on the bridge');
+      assert.equal(await hour(), 'zi');
+      assert.equal(await scene(), marketScene);
+    }
     await busy(false);
     assert.equal(await house.getAttribute('data-keep'), 'true');
     await select('mao');
@@ -295,6 +432,7 @@ async function checkJourney(markup, expression) {
 }
 
 try {
+  await checkSidebarButton();
   const page = await browser.newPage({ viewport: { width: 900, height: 400 } });
   page.setDefaultTimeout(3500);
   const errors = [];
@@ -412,7 +550,7 @@ try {
   assert.equal(baseline[1].width, 766);
   assert.equal(baseline[1].height, 80);
   // The original crowd, procession and firework checks need a fully open street.
-  const { expression } = buildInjectPayload({ marketHour: 'xu' }, { contextPct: 14.2 });
+  const { expression } = buildInjectPayload({ marketScene: 'classic', marketHour: 'xu' }, { contextPct: 14.2 });
   assert.equal(await page.evaluate(READ_ACTIVE_CONV_EXPRESSION), 'current');
   assert.equal((await page.evaluate(expression)).mounted, true);
   assert.deepEqual(await geometry(), baseline);
@@ -612,7 +750,7 @@ try {
   await until('idle');
   await expectParked('Bearer kept moving after cancellation');
 
-  for (const width of [766, 681, 680, 576, 575, 520, 466, 465, 386, 385, 371, 370, 352, 332, 331]) {
+  for (const width of [766, 681, 680, 576, 575, 520, 466, 465, 386, 385, 376, 371, 370, 354, 352, 332, 331]) {
     // 16px page gutters, plus a 1px shell on either side.
     await page.setViewportSize({ width: width + 34, height: 400 });
     if (width < 766) {
@@ -627,6 +765,14 @@ try {
       });
     }
     if (width <= 385) assert.equal(await passage.isVisible(), false);
+    if (width > 331 && width <= 385) {
+      for (const marketScene of ['spring', 'summer', 'autumn', 'winter']) {
+        await page.evaluate(marketScene => window.__agCny27Voxel.syncConfig({marketScene}),marketScene);
+        await frieze.locator('.ag-cny27-visitors[data-booth="' + marketScene + '"]').waitFor();
+        await checkFrame();
+      }
+      await page.evaluate(() => window.__agCny27Voxel.syncConfig({marketScene:'classic'}));
+    }
     assert.equal(await page.locator('#ag-pulse-status-bar').isVisible(), width > 680);
     assert.equal(await page.locator('.tools').isVisible(), width > 370);
     for (const text of ['', '使用长文本检查遮挡。'.repeat(10)]) {
@@ -685,7 +831,7 @@ try {
   assert.deepEqual(errors, []);
   await checkMarketHours(markup);
   await checkJourney(markup, expression);
-  console.log('PASS: twelve watches, warm market lights, tea-house lamp, host geometry, shell, frieze, controls, dashboard, session changes, market activity, tea house journey, thinking, cancellation and teardown');
+  console.log('PASS: four seasons × twelve watches, local calendar changes, weather, warm market lights, tea-house lamp, host geometry, shell, frieze, controls, dashboard, session changes, market activity, tea house journey, thinking, cancellation and teardown');
 } finally {
   await browser.close();
 }

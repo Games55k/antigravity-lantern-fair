@@ -164,6 +164,7 @@ h1 {
 }
 
 .card[data-dimmed="true"],
+#season-controls[data-dimmed="true"],
 .row[data-dimmed="true"] {
   opacity: 0.52;
 }
@@ -276,7 +277,7 @@ h2 {
 }
 
 .switch:focus-visible,
-.hour-choice input:focus-visible + span,
+.market-choice input:focus-visible + span,
 .seg-btn:focus-visible,
 .btn:focus-visible {
   outline: 2px solid var(--lf-accent);
@@ -317,21 +318,44 @@ h2 {
   cursor: pointer;
 }
 
+.scenes,
+.weather,
 .hours {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
 }
 
-@media (max-width: 359px) {
-  .hours { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#season-controls .card-head {
+  margin: 12px 0 8px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.hour-choice {
+.weather-note {
+  color: var(--lf-fg-muted);
+  font-size: 11.5px;
+}
+
+.weather {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-bottom: 10px;
+}
+
+@media (max-width: 359px) {
+  .hours { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .scenes, .weather { gap: 4px; }
+}
+
+@media (max-width: 265px) {
+  .scenes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.market-choice {
   position: relative;
 }
 
-.hour-choice input {
+.market-choice input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -341,11 +365,11 @@ h2 {
   cursor: pointer;
 }
 
-.hour-choice input:disabled {
+.market-choice input:disabled {
   cursor: not-allowed;
 }
 
-.hour-choice span {
+.market-choice span {
   display: block;
   text-align: center;
   padding: 6px 0;
@@ -355,7 +379,7 @@ h2 {
   background: var(--lf-subtle);
 }
 
-.hour-choice small {
+.market-choice small {
   display: block;
   margin-top: 2px;
   font: 11px/1.15 var(--lf-font);
@@ -363,13 +387,13 @@ h2 {
   color: var(--lf-fg-muted);
 }
 
-.hour-choice input:checked + span {
+.market-choice input:checked + span {
   background: var(--lf-accent-soft);
   color: var(--lf-accent);
   border-color: var(--lf-accent);
 }
 
-.hour-choice input:hover:not(:disabled) + span {
+.market-choice input:hover:not(:disabled) + span {
   border-color: var(--lf-accent);
 }
 

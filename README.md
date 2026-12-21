@@ -4,9 +4,9 @@
 
 # 上元灯市 · Antigravity Lantern Fair
 
-**Antigravity 输入框上的十二时辰。晨雾初起，黄昏掌灯，夜深为你留一盏灯。**
+**Antigravity 输入框上的四季与十二时辰。晨雾初起，黄昏掌灯，夜深为你留一盏灯。**
 
-[![Version](https://img.shields.io/badge/Version-0.1.4-c2410c?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/Version-0.1.5-c2410c?style=flat-square)](package.json)
 [![Architecture](https://img.shields.io/badge/Antigravity-Plugin%20%2B%20Sidecar-b45309?style=flat-square)](#快速开始)
 [![Dependencies](https://img.shields.io/badge/Dependencies-Zero-339933?style=flat-square)](#安全与边界)
 [![Theme](https://img.shields.io/badge/Theme-Dark%20%26%20Light-7c3aed?style=flat-square)](#深浅色适配)
@@ -26,6 +26,7 @@
 
 ## ✨ 特色
 
+- **四季上元** — 春雨过桥，夏夜流萤，秋风落叶，冬夜听雪。季节、时辰和天气都能单独切换，默认跟随本地日期和时间。
 - **灯市十二时辰** — 街景默认跟随本地时间。包子铺、糖葫芦车和花摊全天都在，随窗口宽度调整摊位数量。傍晚日落西山，灯笼从牌楼一路亮到石桥。深夜游人放慢脚步，蒸笼仍冒着热气。
 - **提灯过桥** — 生成时，红衣游人提灯穿街，摊主举灯、小羊凑近，行人拱手让路。生成结束时绽放打铁花，深夜改为提亮茶楼门灯。高缓存命中时宫灯短暂提亮。
 - **檐角鞭炮上下文指示** — 茶楼檐角垂挂红纸鞭炮，每消耗 `5%` 上下文接长一枚（最多 20 枚），高占用时流苏泛起暖光，上下文压缩时自下而上逐节燃放；右侧空间不足时自动隐藏。
@@ -49,7 +50,24 @@
 
 **深夜留灯**（灯市时间 22:00–次日 05:00）期间，提灯人的第一趟旅程从茶楼开始。生成停止后，茶楼门灯会提亮，直到你再次输入、发送、切换会话或天亮。手动取消不会提亮门灯。留灯独立于打铁花开关，只提示生成已经停止，不代表任务成功。
 
-自动模式按分钟更新光照，牌楼保留按北京时间计算的丁未春节倒计时和新春贺词，元宵节过后显示当下时辰。手动模式选用每个时辰的中点（如酉时为 18:00），牌楼直接显示时辰题字。
+自动模式按分钟更新光照，牌楼保留按北京时间计算的丁未春节倒计时和新春贺词。手动选择时辰时，灯市采用该时辰的中点（如酉时为 18:00）。手动选择季节或时辰都能看到相应题字。
+
+## 四季上元
+
+![春雨初市、夏夜流萤、金风掌灯与冬夜听雪，图中标注了预览所选的时辰和天气](docs/four-seasons.png)
+
+在侧栏「上元灯市 → 四季上元」选择季节，在「灯市十二时辰」选择时辰。单独固定其中一项，另一项仍可自动变化。切换时，提灯人会继续原来的旅程。选「原版」可保留十二时辰，暂时隐藏季节与天气效果。
+
+| 本地月份 | 适合观赏的时辰 | 街景 |
+| --- | --- | --- |
+| 春 · 3–5 月 | 卯时 06:00 | 桃花落在石桥边，细雨中有人撑伞，提篮人从花摊捎走一枝桃花。 |
+| 夏 · 6–8 月 | 戌时 20:00 | 桥畔垂柳，水面浮荷。白天行人摇扇，入夜后萤火虫绕着小羊飞。 |
+| 秋 · 9–11 月 | 酉时 18:00 | 枫叶飘落，栗子炉冒着热气。牌楼旁有一盏兔子灯。 |
+| 冬 · 12–2 月 | 戌时 20:00 | 屋檐和棚顶积了雪，小孩围上红围巾，茶楼门口的铜壶冒着热气。 |
+
+「自然」天气由本地日期、季节和时辰离线生成，无需定位或联网。也可以固定晴天、薄雾、细雨或小雪。天气控制空中的雨雪，冬天屋顶的积雪会一直保留。「季节动效」单独控制落花、流萤和落叶等细节。系统开启「减少动态效果」后，画面保持静止。
+
+季节设为「自动」时，按北京时间在元宵、端午、七夕和中秋加入兔子灯、龙舟、桥上双星等节日细节。时辰也设为自动时，牌楼会换上节日题字。
 
 ## 🌓 深浅色适配
 
@@ -111,7 +129,7 @@ sh ~/.gemini/config/plugins/antigravity-lantern-fair/install.sh --uninstall
 npm run preview
 ```
 
-打开 <http://127.0.0.1:4277/>，点击「巡游」每 3.6 秒切换一个时辰。也可点选时辰或用左右方向键切换。试试选「子」，依次点「模拟思考」「模拟完成」，再在输入框打字，观察茶楼门灯。预览选择不会改写插件配置。
+打开 <http://127.0.0.1:4277/>，点击「四季巡游」每 4 秒换季，或点「时辰巡游」每 3.6 秒切换一个时辰。也可点选时辰或用左右方向键切换。试试选「子」，依次点「模拟思考」「模拟完成」，再在输入框打字，观察茶楼门灯。预览选择不会改写插件配置。
 
 ### 🤖 使用 AI Agent 辅助安装
 
@@ -138,6 +156,9 @@ npm run preview
 | 配置项 | 默认值 | 说明 |
 | --- | :---: | --- |
 | `enabled` | `true` | 启用或暂停皮肤 |
+| `marketScene` | `"auto"` | 跟随本地日期，或选择 `spring`、`summer`、`autumn`、`winter`、`classic`（原版） |
+| `marketWeather` | `"auto"` | 自然天气，或选择 `clear`（晴天）、`mist`（薄雾）、`rain`（细雨）、`snow`（小雪） |
+| `seasonEffects` | `true` | 季节动效，独立于天气 |
 | `marketHour` | `"auto"` | 跟随本地时间，也可按子至亥依次固定为 `zi`、`chou`、`yin`、`mao`、`chen`、`si`、`wu`、`wei`、`shen`、`you`、`xu`、`hai` |
 | `lightWarmBackground` | `true` | 白天模式下将整个窗口切换为柔和宣纸暖色背景（夜间模式与内置浏览器不受影响） |
 | `sparksEnabled` | `true` | 火星、天灯及鞭炮燃放时的红纸金星 |
@@ -190,6 +211,12 @@ node test/browser.mjs                       # 可选：需本机已安装 Playwr
 uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/market.py --samples 40 --blend upper-market.blend
 uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/lane.py
 uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/stalls.py
+for season in spring summer autumn winter; do
+  uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/market.py --scene "$season"
+  uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/stalls.py --scene "$season"
+done
+uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/season_props.py
+uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/shoppers.py --winter
 uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/vendors.py --blend stallkeepers.blend
 uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/shoppers.py
 uv run --no-project --python 3.11 --with bpy==4.5.3 python -B art/walkers.py --blend lantern-walkers.blend
