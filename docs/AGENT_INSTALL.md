@@ -9,7 +9,7 @@
 - **Architecture**: Standard Antigravity **Plugin + Sidecar** (`plugin.json` + `sidecars/daemon/sidecar.json` + `assets/logo.svg`), **zero** MCP servers, **zero** `hooks.json`, **zero** `rules/`, **zero** runtime npm dependencies. Node runs the TypeScript entry points directly. Browser JavaScript bundles are included in the repository. Skip dependency installation for normal plugin use and `npm test`.
 - **Install & Data Paths**:
   - Plugin bundle (read-only after install): `~/.gemini/config/plugins/antigravity-lantern-fair/`
-  - Writable state (lock, logs, optional `config.json`): `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/`
+  - Writable state (lock, logs, optional `config.json`): `~/.gemini/antigravity/plugin_data/antigravity-lantern-fair/`
 - **No host file mutation**: Never modify Antigravity's application bundle, `.asar`, host `config.json`, or conversation SQLite databases. Telemetry is strictly read-only (`readOnly: true` + `PRAGMA query_only = ON`).
 - **No unsolicited restarts**: Never kill or restart Antigravity itself unless the user explicitly asks you to.
 - **Dual clean uninstall**: Disabling/uninstalling in Antigravity's Plugins UI triggers daemon teardown + page-side heartbeat lease auto-cleanup (~30s fallback even on abrupt kill). CLI uninstall (`sh ./install.sh --uninstall`) stops the verified daemon, cleans all windows, and removes the plugin directory.
@@ -44,11 +44,12 @@ Evaluate the results:
   "pluginDir": ".../.gemini/config/plugins/antigravity-lantern-fair",
   "pluginInstalled": false,
   "pluginEnabledInHost": true,
-  "dataDir": ".../.gemini/antigravity/sidecar_data/antigravity-lantern-fair",
+  "dataDir": ".../.gemini/antigravity/plugin_data/antigravity-lantern-fair",
   "cdpPort": 9222,
   "eligibleWindows": 1,
   "daemonPid": null,
   "daemonRunning": false,
+  "managedByHost": false,
   "webUiPort": null,
   "sqliteReadOnlyAvailable": true,
   "latestTelemetry": { ... }
@@ -86,7 +87,7 @@ Use this decision table:
   ```
   (Equivalent to `node src/install-plugin.ts --install`; uninstall via `npm run uninstall:plugin`.)
 
-This syncs the lean plugin bundle to `~/.gemini/config/plugins/antigravity-lantern-fair/`, replaces any older verified daemon, and starts the Sidecar daemon immediately so open windows get the skin right away.
+This syncs the lean plugin bundle to `~/.gemini/config/plugins/antigravity-lantern-fair/`, leaves the Antigravity-managed process in charge, and retires legacy standalone daemons. If the host has not started the plugin yet, the installer starts a temporary daemon. The host takes over when it launches the sidecar.
 
 ### Mode B: One-Shot Inject (No Plugin Install / No Background Process)
 
@@ -112,12 +113,7 @@ Then report `http://127.0.0.1:4277/` to the user.
 
 Users can toggle all options directly from the built-in **上元灯市** settings panel inside Antigravity's side pane (`+` menu → **上元灯市**), which writes to `config.json` and hot-syncs open windows immediately without restarting animations.
 
-To pre-configure via CLI, create `config.json`:
-
-```sh
-mkdir -p ~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair
-cp config.example.json ~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/config.json
-```
+The panel and CLI share `~/.gemini/antigravity/plugin_data/antigravity-lantern-fair/config.json`. If this file is missing, the plugin reads the previous `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/config.json`. Saving in the panel writes the current settings to `plugin_data` and leaves the legacy file untouched. Use `config.example.json` as a reference for new installations.
 
 The keys `marketScene`, `marketHour` and `marketWeather` default to `"auto"` and can be set independently. Use `"classic"` for the original street or `"spring"`, `"summer"`, `"autumn"` or `"winter"` for a fixed season. The weather choices are `"clear"`, `"mist"`, `"rain"` and `"snow"`. The `seasonEffects` switch controls seasonal animations.
 
@@ -130,12 +126,12 @@ Other settings include `enabled`, `lightWarmBackground`, `sparksEnabled`, `firew
 - **For Plugin + Sidecar (Mode A)**:
   ```sh
   sh ./install.sh --status
-  tail -n 20 ~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/daemon.log
   ```
   Success criteria:
   - `pluginInstalled` is `true` and `pluginEnabledInHost` is `true`.
   - `daemonRunning` is `true` and `daemonPid` is a positive integer.
-  - `eligibleWindows >= 1` and `daemon.log` shows `Attached window:` with no fatal errors.
+  - `eligibleWindows >= 1`. For a hosted sidecar, `managedByHost` is `true` and `webUiPort` reports the settings panel port.
+  - For diagnostics, check `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/daemon/logs/sidecar.log` for the hosted sidecar or `daemon.log` under `dataDir` for the installer fallback.
 
 - **For One-Shot Inject (Mode B)**:
   - Command exited `0` and stdout includes `"ok":true` with `"mounted":true` or `"reused":true`.

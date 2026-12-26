@@ -8,24 +8,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   DATA_DIR,
+  DATA_DIRS,
   LOG_FILE,
-  PID_FILE,
   PLUGIN_DIR,
   ROOT_DIR,
-  isExpectedDaemonProcess,
   isPluginEnabledInHostConfig,
-  readLockInfo,
-  waitForProcessExit,
+  readCdpPort,
 } from './cdp/port.ts';
 import { samePath } from './node-runtime.ts';
 import { ASSETS } from './shared/assets.ts';
+import { runningDaemons, stopDaemon } from './daemon-lock.ts';
 import { getStatus } from './inject.ts';
 import { removeSkinAndDaemon } from './remove.ts';
 
 const SYNC_FILES = [
-  'plugin.json',
   'package.json',
   'LICENSE',
   'config.example.json',
@@ -33,12 +32,14 @@ const SYNC_FILES = [
   'README.md',
   path.join('assets', 'logo.svg'),
   path.join('docs', 'AGENT_INSTALL.md'),
-  path.join('sidecars', 'daemon', 'sidecar.json'),
   path.join('sidecars', 'daemon', 'main.ts'),
   path.join('sidecars', 'daemon', 'panel-server.ts'),
   path.join('sidecars', 'daemon', 'panel.html'),
   path.join('sidecars', 'daemon', 'panel.css'),
   path.join('sidecars', 'daemon', 'panel.js'),
+  // Publish the watched manifests only when the entry points are in place.
+  path.join('sidecars', 'daemon', 'sidecar.json'),
+  'plugin.json',
 ];
 
 // The target runs native Node TypeScript. Only the browser uses prebuilt JavaScript.
@@ -64,6 +65,7 @@ export function syncPluginFiles(sourceDir = ROOT_DIR, targetDir = PLUGIN_DIR) {
   if (samePath(sourceDir, targetDir)) return targetDir;
   fs.mkdirSync(targetDir, { recursive: true });
 
+  copySources(sourceDir, targetDir);
   for (const rel of SYNC_FILES) {
     const src = path.join(sourceDir, rel);
     if (!fs.existsSync(src)) continue;
@@ -75,7 +77,6 @@ export function syncPluginFiles(sourceDir = ROOT_DIR, targetDir = PLUGIN_DIR) {
     }
   }
 
-  copySources(sourceDir, targetDir);
   // Only retire the sidecar files shipped by the previous JavaScript release.
   for (const legacy of ['main.mjs', 'panel-server.mjs']) {
     fs.rmSync(path.join(targetDir, 'sidecars', 'daemon', legacy), { force: true });
@@ -83,17 +84,43 @@ export function syncPluginFiles(sourceDir = ROOT_DIR, targetDir = PLUGIN_DIR) {
   return targetDir;
 }
 
+async function waitForDaemon(timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs;
+  while (!runningDaemons().length) {
+    if (Date.now() >= deadline) return false;
+    await delay(100);
+  }
+  return true;
+}
+
+function launchFallback(targetDir: string) {
+  const entry = path.join(targetDir, 'sidecars', 'daemon', 'main.ts');
+  const logFd = fs.openSync(LOG_FILE, 'a');
+  try {
+    const child = spawn(process.execPath, [entry], {
+      cwd: path.dirname(entry),
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', logFd, logFd],
+      env: {
+        ...process.env, PLUGIN_ROOT: targetDir, PLUGIN_DATA: DATA_DIR,
+        ANTIGRAVITY_SIDECAR_WEB_PORT: undefined, ANTIGRAVITY_LS_ADDRESS: undefined, AG_LANTERN_UI_PORT: undefined,
+      },
+    });
+    child.unref();
+  } finally {
+    fs.closeSync(logFd);
+  }
+}
+
 export async function installPlugin({ sourceDir = ROOT_DIR, targetDir = PLUGIN_DIR, startDaemon = true } = {}) {
-  // 1. Stop any running daemon cleanly first so we replace it deterministically.
-  const prev = readLockInfo(PID_FILE);
-  if (prev && isExpectedDaemonProcess(prev.pid, PID_FILE)) {
-    try {
-      process.kill(prev.pid, 'SIGTERM');
-      await waitForProcessExit(prev.pid, 3500);
-    } catch {}
+  // The host supervises its own sidecar. Only retire standalone instances,
+  // including the old installer daemon when both data directories have locks.
+  const previous = runningDaemons();
+  for (const daemon of previous) {
+    if (!daemon.lock.managedByHost) await stopDaemon(daemon);
   }
 
-  // 2. Sync runtime + Sidecar bundle into Antigravity's plugins directory.
   syncPluginFiles(sourceDir, targetDir);
   fs.mkdirSync(DATA_DIR, { recursive: true });
   console.log(`[lantern-fair] Synced plugin bundle to ${targetDir}`);
@@ -109,31 +136,20 @@ export async function installPlugin({ sourceDir = ROOT_DIR, targetDir = PLUGIN_D
     return { ok: true, targetDir, started: false, hostEnabled: true };
   }
 
-  // 3. Start detached sidecar daemon from the installed plugin dir for immediate effect.
-  const entry = path.join(targetDir, 'sidecars', 'daemon', 'main.ts');
-  const logFd = fs.openSync(LOG_FILE, 'a');
-  try {
-    const child = spawn(process.execPath, [entry], {
-      cwd: path.dirname(entry),
-      detached: true,
-      windowsHide: true,
-      stdio: ['ignore', logFd, logFd],
-      env: { ...process.env, PLUGIN_ROOT: targetDir, PLUGIN_DATA: DATA_DIR },
-    });
-    child.unref();
-  } finally {
-    fs.closeSync(logFd);
-  }
-
-  // Give the daemon a brief moment to acquire its lock and inject open windows.
-  for (let i = 0; i < 20; i++) {
-    await new Promise((r) => setTimeout(r, 150));
-    const cur = readLockInfo(PID_FILE);
-    if (cur && isExpectedDaemonProcess(cur.pid, PID_FILE)) break;
+  // Let the host react to the manifest change before starting a fallback.
+  // If it starts later, its sidecar takes over the same lock.
+  const expectHost = previous.some(d => d.lock.managedByHost) || readCdpPort() !== null;
+  if (!await waitForDaemon(expectHost ? 2000 : 0)) {
+    launchFallback(targetDir);
+    await waitForDaemon(3500);
   }
 
   const status = await getStatus();
   console.log(JSON.stringify(status, null, 2));
+  if (!status.daemonRunning) {
+    console.error('[lantern-fair] Daemon failed to start. Check ' + LOG_FILE);
+    return { ok: false, targetDir, started: false, status };
+  }
   const uninstallCmd = process.platform === 'win32'
     ? `node "${path.join(targetDir, 'src', 'install-plugin.ts')}" --uninstall`
     : `sh "${path.join(targetDir, 'install.sh')}" --uninstall`;
@@ -150,9 +166,11 @@ export async function uninstallPlugin({ targetDir = PLUGIN_DIR, purgeData = fals
     fs.rmSync(targetDir, { recursive: true, force: true });
     console.log(`[lantern-fair] Removed plugin directory: ${targetDir}`);
   }
-  if (purgeData && fs.existsSync(DATA_DIR)) {
-    fs.rmSync(DATA_DIR, { recursive: true, force: true });
-    console.log(`[lantern-fair] Purged data directory: ${DATA_DIR}`);
+  if (purgeData) {
+    for (const dir of DATA_DIRS) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      console.log('[lantern-fair] Purged data directory: ' + dir);
+    }
   }
   return { ok: removed.ok, removed, targetDir, purged: purgeData };
 }

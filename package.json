@@ -1,6 +1,6 @@
 {
   "name": "antigravity-lantern-fair",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "上元灯市 · Antigravity 输入框上的四季与十二时辰。春雨过桥，夏夜流萤，秋风落叶，冬夜听雪。",
   "type": "module",
   "engines": {
@@ -14,7 +14,7 @@
     "remove": "node src/remove.ts",
     "status": "node src/inject.ts --status",
     "preview": "node preview/serve.ts",
-    "test": "node test/run-tests.ts && node --test test/telemetry-binding.ts test/lifecycle.ts test/distribution.ts",
+    "test": "node test/run-tests.ts && node --test test/telemetry-binding.ts test/lifecycle.ts test/distribution.ts test/daemon.ts",
     "build": "node scripts/build.ts",
     "build:check": "node scripts/build.ts --check",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json && tsc -p tsconfig.tools.json",

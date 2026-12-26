@@ -12,15 +12,15 @@ const webUiPort = isValidPort(rawPort) ? Number(rawPort) : null;
 
 let panel: PanelServer | null = null;
 const daemon = startWatchDaemon({
-  managedBySidecar: true,
-  replaceExisting: true,
+  managedBySidecar: isValidPort(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT) ||
+    Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.PLUGIN_ROOT),
   webUiPort,
   onShutdown: async () => {
     await panel?.close?.();
   },
 });
 
-if (webUiPort) {
+if (webUiPort && await daemon.ready) {
   try {
     panel = await startPanelServer({
       port: webUiPort,

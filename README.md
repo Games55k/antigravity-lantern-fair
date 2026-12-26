@@ -6,7 +6,7 @@
 
 **Antigravity 输入框上的四季与十二时辰。晨雾初起，黄昏掌灯，夜深为你留一盏灯。**
 
-[![Version](https://img.shields.io/badge/Version-0.2.0-c2410c?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/Version-0.2.1-c2410c?style=flat-square)](package.json)
 [![Architecture](https://img.shields.io/badge/Antigravity-Plugin%20%2B%20Sidecar-b45309?style=flat-square)](#快速开始)
 [![Runtime dependencies](https://img.shields.io/badge/Runtime%20dependencies-Zero-339933?style=flat-square)](#安全与边界)
 [![Theme](https://img.shields.io/badge/Theme-Dark%20%26%20Light-7c3aed?style=flat-square)](#深浅色适配)
@@ -113,6 +113,8 @@ npm run status                             # 查看运行状态
 npm run uninstall:plugin                   # 彻底卸载插件并恢复原生输入框
 ```
 
+安装器优先复用 Antigravity 托管的灯市进程。若宿主尚未启动插件，安装器会先启动临时进程，待宿主接管后自动退出。运行 `sh ./install.sh --status` 可查看 `daemonRunning`、`daemonPid` 和 `managedByHost`。托管运行时，`webUiPort` 是设置面板端口。
+
 安装完成后，源码目录可随时删掉；后续既可以在 Antigravity 的 **Plugins / Customizations** 面板里直接禁用或卸载，也可以在任意位置执行：
 
 ```sh
@@ -151,7 +153,9 @@ npm run preview
   <img src="docs/settings-panel.png" alt="上元灯市插件内置设置面板（白天暖纸与夜间模式）" width="100%" />
 </p>
 
-用户配置持久化在 `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/config.json`（本地开发也可放在仓库根目录 `config.json`）。手动编辑同样会在下一轮询自动热生效：
+设置面板和命令行默认共用 `~/.gemini/antigravity/plugin_data/antigravity-lantern-fair/config.json`。若这个文件尚不存在，插件会读取 `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/config.json` 中的旧配置。首次在面板保存后，新文件生效，旧文件保留。两份文件同时存在时，以 `plugin_data` 中的配置为准。
+
+本地开发也可将 `config.json` 放在仓库根目录。手动编辑后，插件会在下次轮询时应用更改。
 
 | 配置项 | 默认值 | 说明 |
 | --- | :---: | --- |
@@ -188,7 +192,8 @@ npm run preview
 ### 文件与数据路径
 
 - **插件安装目录（只读）**：`~/.gemini/config/plugins/antigravity-lantern-fair/`
-- **运行时数据目录（锁文件、日志与用户配置）**：`~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/`
+- 进程锁、用户配置及临时进程的 `daemon.log` 位于 `~/.gemini/antigravity/plugin_data/antigravity-lantern-fair/`。
+- Antigravity 托管进程的日志位于 `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/daemon/logs/sidecar.log`。
 
 ### 状态与压缩判定
 

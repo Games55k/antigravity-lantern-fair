@@ -184,7 +184,11 @@ test('JSON PID lock verifies token ownership and rejects unrelated command lines
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const lockPath = path.join(dir, 'daemon.lock.json');
 
-  writeLockInfo(lockPath, { pid: process.pid, token: 'tok-A', startedAt: Date.now(), cdpPort: 9333, rootDir: dir });
+  fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({ name: 'antigravity-lantern-fair' }));
+  writeLockInfo(lockPath, {
+    pid: process.pid, token: 'tok-A', startedAt: Date.now(), cdpPort: 9333, rootDir: dir,
+    webUiPort: 9845, managedByHost: true,
+  });
   const info = readLockInfo(lockPath);
   assert.ok(info);
   assert.equal(info.pid, process.pid);
@@ -206,7 +210,31 @@ test('JSON PID lock verifies token ownership and rejects unrelated command lines
 
   if (process.platform !== 'win32') {
     assert.equal(isExpectedDaemonProcess(process.pid, lockPath, { queryCmd: () => '/usr/bin/python3 unrelated.py' }), false);
-    assert.equal(isExpectedDaemonProcess(process.pid, lockPath, { queryCmd: () => 'node sidecars/daemon/main.ts' }), true);
+    const daemon = path.join(dir, 'sidecars', 'daemon');
+    fs.mkdirSync(daemon, { recursive: true });
+    fs.writeFileSync(path.join(daemon, 'main.ts'), '');
+    assert.equal(isExpectedDaemonProcess(process.pid, lockPath, {
+      queryCmd: () => 'node sidecars/daemon/main.ts', queryCwd: () => dir,
+    }), true);
+    const helper = '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/' +
+      'Antigravity Helper --import=file:///home/antigravity/lib/node_modules/sidecar_sdk/register_loader.js main.ts';
+    assert.equal(isLanternDaemonCommandLine(helper), true);
+    const bundled = helper.split(' --import=')[0];
+    const fallback = bundled + ' ' + path.join(daemon, 'main.ts');
+    assert.equal(isExpectedDaemonProcess(process.pid, lockPath, { queryCmd: () => fallback }), true);
+    assert.equal(isLanternDaemonCommandLine(bundled + ' main.ts'), false);
+    assert.equal(isLanternDaemonCommandLine(bundled + ' /repo/src/inject.ts --watch'), true);
+    assert.equal(isLanternDaemonCommandLine(helper.replace('sidecar_sdk', 'other')), false);
+    assert.equal(isLanternDaemonCommandLine(helper.replace('--import', '--type=renderer --import')), false);
+    const matches = (cwd: string | null) => isExpectedDaemonProcess(process.pid, lockPath, {
+      queryCmd: () => helper, queryCwd: () => cwd,
+    });
+    assert.equal(matches(daemon), true);
+    fs.writeFileSync(path.join(dir, 'main.ts'), '');
+    assert.equal(matches(dir), false, 'another sidecar using the same loader and relative entry point');
+    assert.equal(matches(null), false, 'no verified working directory');
+    fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({ name: 'some-other-plugin' }));
+    assert.equal(matches(daemon), false, 'a lock pointing at a foreign plugin root');
   }
 
   removeLockIfOwner(lockPath, 'tok-A');

@@ -10,22 +10,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   DATA_DIR,
-  LEGACY_PID_FILE,
   PID_FILE,
   PLUGIN_DIR,
   PLUGIN_NAME,
   ROOT_DIR,
-  isExpectedDaemonProcess,
-  isPidAlive,
   isPluginEnabledInHostConfig,
   readCdpPort,
   readConfig,
   readLockInfo,
   removeLockIfOwner,
   resolvePortFile,
-  waitForProcessExit,
   writeLockInfo,
 } from './cdp/port.ts';
+import { claimDaemonLock, runningDaemons } from './daemon-lock.ts';
 import type { LiveStatus, Telemetry } from './shared/types.ts';
 import { CdpSession, listEligiblePages, type PageTarget } from './cdp/transport.ts';
 import { readActiveTelemetry, isSqliteAvailable } from './telemetry/context-reader.ts';
@@ -41,7 +38,6 @@ import {
 
 interface DaemonOptions {
   managedBySidecar?: boolean;
-  replaceExisting?: boolean;
   webUiPort?: number | null;
   onShutdown?: (() => Promise<void> | void) | null;
 }
@@ -63,11 +59,9 @@ function log(...parts: unknown[]) {
 
 export async function getStatus() {
   const portFile = resolvePortFile();
-  const lock = readLockInfo(PID_FILE) || readLockInfo(LEGACY_PID_FILE);
-  const lockPath = readLockInfo(PID_FILE) ? PID_FILE : LEGACY_PID_FILE;
-  const pid = lock?.pid ?? null;
-  const alive = pid ? isExpectedDaemonProcess(pid, lockPath) : false;
-  const port = readCdpPort(portFile, process.env, alive ? lock?.cdpPort : null);
+  const daemon = runningDaemons()[0];
+  const lock = daemon?.lock;
+  const port = readCdpPort(portFile, process.env, lock?.cdpPort);
   const telemetry = readActiveTelemetry();
 
   let pages: PageTarget[] = [];
@@ -82,13 +76,14 @@ export async function getStatus() {
     pluginDir: PLUGIN_DIR,
     pluginInstalled: fs.existsSync(path.join(PLUGIN_DIR, 'plugin.json')),
     pluginEnabledInHost: isPluginEnabledInHostConfig({ rootDir: fs.existsSync(path.join(PLUGIN_DIR, 'plugin.json')) ? PLUGIN_DIR : ROOT_DIR }),
-    dataDir: DATA_DIR,
+    dataDir: daemon && !daemon.lock.legacy ? path.dirname(daemon.lockPath) : DATA_DIR,
     cdpPortFile: portFile,
     cdpPort: port,
     eligibleWindows: pages.length,
-    daemonPid: alive ? pid : null,
-    daemonRunning: alive,
-    webUiPort: alive ? lock?.webUiPort ?? null : null,
+    daemonPid: lock?.pid ?? null,
+    daemonRunning: Boolean(lock),
+    managedByHost: lock?.managedByHost ?? false,
+    webUiPort: lock?.webUiPort ?? null,
     sqliteReadOnlyAvailable: isSqliteAvailable(),
     latestTelemetry: {
       conversationId: telemetry.conversationId ? `${telemetry.conversationId.slice(0, 8)}...` : '',
@@ -205,7 +200,6 @@ export function createWakeableSleeper() {
 
 export function startWatchDaemon({
   managedBySidecar = false,
-  replaceExisting = managedBySidecar,
   webUiPort = null,
   onShutdown = null,
 }: DaemonOptions = {}) {
@@ -271,42 +265,23 @@ export function startWatchDaemon({
     webUiPort: Number.isInteger(Number(webUiPort)) && Number(webUiPort) > 0 ? Number(webUiPort) : null,
   });
 
+  const owner = {
+    pid: process.pid,
+    token: ownerToken,
+    startedAt: Date.now(),
+    cdpPort: currentPort,
+    webUiPort: getLiveStatus().webUiPort ?? null,
+    managedByHost: managedBySidecar,
+    rootDir: ROOT_DIR,
+  };
+  const ready = claimDaemonLock(owner);
   const done = (async () => {
-    // Check existing lock files (new DATA_DIR lock + legacy ROOT_DIR lock).
-    for (const lockPath of [PID_FILE, LEGACY_PID_FILE]) {
-      const existing = readLockInfo(lockPath);
-      if (!existing || existing.pid === process.pid) continue;
-      if (isExpectedDaemonProcess(existing.pid, lockPath)) {
-        if (!replaceExisting) {
-          log(`Daemon already running (PID ${existing.pid}).`);
-          return;
-        }
-        try {
-          process.kill(existing.pid, 'SIGTERM');
-          await waitForProcessExit(existing.pid, 3500);
-        } catch {}
-      }
-      if (lockPath === LEGACY_PID_FILE && !isPidAlive(existing.pid)) {
-        try { fs.unlinkSync(lockPath); } catch {}
-      }
+    if (!await ready) {
+      log('Daemon already running. Keeping the existing owner.');
+      return;
     }
 
-    const writeOwnLock = () => {
-      writeLockInfo(PID_FILE, {
-        pid: process.pid,
-        token: ownerToken,
-        startedAt: Date.now(),
-        cdpPort: currentPort,
-        webUiPort: Number.isInteger(Number(webUiPort)) && Number(webUiPort) > 0 ? Number(webUiPort) : null,
-        rootDir: ROOT_DIR,
-      });
-    };
-    writeOwnLock();
-
-    const isCurrentOwner = () => {
-      const cur = readLockInfo(PID_FILE);
-      return !cur || !cur.token || cur.token === ownerToken;
-    };
+    const isCurrentOwner = () => readLockInfo(PID_FILE)?.token === ownerToken;
 
     const handleSignal = () => {
       const disabled = !isPluginEnabledInHostConfig({ rootDir: ROOT_DIR });
@@ -351,7 +326,7 @@ export function startWatchDaemon({
       const port = readCdpPort();
       if (port && port !== currentPort) {
         currentPort = port;
-        writeOwnLock();
+        writeLockInfo(PID_FILE, { ...owner, cdpPort: currentPort });
       }
 
       if (port) {
@@ -469,6 +444,7 @@ export function startWatchDaemon({
   })();
 
   return {
+    ready,
     wake: wakeSleep,
     triggerFirework,
     getLiveStatus,

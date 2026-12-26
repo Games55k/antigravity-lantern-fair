@@ -1,18 +1,16 @@
 #!/usr/bin/env node
 // Stop verified daemon, wait for real exit, and clean injected artwork/CSS across all open Antigravity windows.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import {
-  LEGACY_PID_FILE,
-  PID_FILE,
+  LOCK_PATHS,
   isExpectedDaemonProcess,
   isPidAlive,
   readCdpPort,
   readLockInfo,
   resolvePortFile,
-  waitForProcessExit,
 } from './cdp/port.ts';
+import { discardLock, stopDaemon } from './daemon-lock.ts';
 import { CdpSession, listEligiblePages } from './cdp/transport.ts';
 import { TEARDOWN_EXPRESSION } from './compiler/build-payload.ts';
 
@@ -24,33 +22,25 @@ export async function removeSkinAndDaemon({ quiet = false } = {}) {
   let savedPort = null;
   const stoppedPids: number[] = [];
 
-  for (const lockPath of [PID_FILE, LEGACY_PID_FILE]) {
+  for (const lockPath of LOCK_PATHS) {
     const lock = readLockInfo(lockPath);
     if (!lock) continue;
+    const daemon = { lock, lockPath };
+    if (!isExpectedDaemonProcess(lock.pid, lockPath)) {
+      if (isPidAlive(lock.pid)) {
+        warn('[lantern-fair] Ignoring unrelated process for ' + path.basename(lockPath));
+      }
+      discardLock(daemon);
+      continue;
+    }
     if (lock.cdpPort && !savedPort) savedPort = lock.cdpPort;
-
-    if (isExpectedDaemonProcess(lock.pid, lockPath)) {
-      try {
-        process.kill(lock.pid, 'SIGTERM');
-      } catch (err) {
-        warn(`[lantern-fair] Failed to signal daemon PID ${lock.pid}:`, err instanceof Error ? err.message : String(err));
-        ok = false;
-        continue;
-      }
-      const exited = await waitForProcessExit(lock.pid, 4000);
-      if (exited) {
-        stoppedPids.push(lock.pid);
-        log(`[lantern-fair] Stopped background daemon (PID ${lock.pid}).`);
-        try { fs.unlinkSync(lockPath); } catch {}
-      } else {
-        warn(`[lantern-fair] Timed out waiting for daemon PID ${lock.pid} to exit.`);
-        ok = false;
-      }
-    } else if (isPidAlive(lock.pid)) {
-      warn(`[lantern-fair] Ignoring stale lock ${path.basename(lockPath)}: PID ${lock.pid} belongs to an unrelated process.`);
-      try { fs.unlinkSync(lockPath); } catch {}
-    } else {
-      try { fs.unlinkSync(lockPath); } catch {}
+    try {
+      await stopDaemon(daemon);
+      stoppedPids.push(lock.pid);
+      log('[lantern-fair] Stopped background daemon (PID ' + lock.pid + ').');
+    } catch (err) {
+      warn('[lantern-fair] Failed to stop daemon:', err instanceof Error ? err.message : String(err));
+      ok = false;
     }
   }
 
