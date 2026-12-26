@@ -1,12 +1,34 @@
 // Optional integration suite. Run with Playwright and Chrome available.
 // Uses a fresh document without any user data, not a live Antigravity session.
+import { checkBrowserPages } from './browser-pages.ts';
+import type { Page, Locator } from 'playwright';
+import type { Config } from '../src/shared/config.ts';
+import type { AnimationState } from '../src/shared/types.ts';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import {
   buildInjectPayload, buildTelemetryPushExpression, READ_ACTIVE_CONV_EXPRESSION, TEARDOWN_EXPRESSION
-} from '../src/compiler/build-payload.mjs';
+} from '../src/compiler/build-payload.ts';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+declare global {
+  interface Window { motionResumed: Promise<void> }
+}
+
+interface Frame {
+  position: string;
+  pointerEvents: string;
+  height: number;
+  bottom: number;
+  ratio: number;
+}
+
+async function box(locator: Locator) {
+  const result = await locator.boundingBox();
+  assert.ok(result, 'Expected a visible element at ' + locator);
+  return result;
+}
+
+const { chromium }: typeof import('playwright') = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
 async function checkSidebarButton() {
@@ -24,7 +46,7 @@ async function checkSidebarButton() {
         <a href="#" class="agy-sidebar-raised">Plugins</a>
       </nav></body></html>`);
     const button = page.getByTestId('new-conversation-button');
-    const background = node => node.evaluate(el => getComputedStyle(el).backgroundColor);
+    const background = (node: Locator) => node.evaluate(el => getComputedStyle(el).backgroundColor);
     const native = await background(button);
     const bounds = await button.boundingBox();
     await page.evaluate(buildInjectPayload().expression);
@@ -36,12 +58,12 @@ async function checkSidebarButton() {
     await page.mouse.down();
     assert.equal(await background(button), 'rgb(235, 217, 188)');
     await page.mouse.up();
-    await page.evaluate(() => window.__agCny27Voxel.syncConfig({ lightWarmBackground: false }));
+    await page.evaluate(() => window.__agCny27Voxel!.syncConfig({ lightWarmBackground: false }));
     assert.equal(await background(button), native);
     await page.evaluate(() => {
       document.documentElement.dataset.theme = 'dark';
       document.body.classList.add('dark');
-      window.__agCny27Voxel.syncConfig({ lightWarmBackground: true });
+      window.__agCny27Voxel!.syncConfig({ lightWarmBackground: true });
     });
     assert.equal(await background(button), 'rgb(21, 21, 26)');
   } finally {
@@ -51,8 +73,8 @@ async function checkSidebarButton() {
 
 // Use the composited frame so the roof filters, canvas lamps and the painting
 // below the street all count. Ignore the light host background and gray shadows.
-async function marketLights(page, street) {
-  const bounds = await street.boundingBox();
+async function marketLights(page: Page, street: Locator) {
+  const bounds = await box(street);
   const png = await page.screenshot({ clip: { ...bounds, height: bounds.height + 36 } });
   return page.evaluate(async data => {
     const image = new Image();
@@ -61,9 +83,9 @@ async function marketLights(page, street) {
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d')!;
     ctx.drawImage(image, 0, 0);
-    function warmPixels(x, y, width, height) {
+    function warmPixels(x: number, y: number, width: number, height: number) {
       const pixels = ctx.getImageData(x, y, width, height).data;
       let count = 0;
       for (let i = 0; i < pixels.length; i += 4) {
@@ -84,11 +106,11 @@ async function marketLights(page, street) {
 }
 
 // Local watches are independent of Beijing festival dates and the host theme.
-async function checkMarketHours(markup) {
+async function checkMarketHours(markup: string) {
   const page = await browser.newPage({
     viewport: { width: 900, height: 400 }, timezoneId: 'America/Los_Angeles', reducedMotion: 'reduce',
   });
-  const errors = [];
+  const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(3500);
   try {
@@ -96,26 +118,30 @@ async function checkMarketHours(markup) {
     await page.clock.install({ time: midnight - 3604000 });
     await page.clock.pauseAt(midnight - 3600300);
     await page.setContent(markup);
-    assert.equal((await page.evaluate(buildInjectPayload().expression)).mounted, true);
+    assert.equal((await page.evaluate<{ mounted: boolean }>(buildInjectPayload().expression)).mounted, true);
     const stage = page.locator('.ag-cny27-stage');
     const street = page.locator('.ag-cny27-passage');
     const house = page.locator('.ag-cny27-walkers');
     const sign = page.locator('.ag-cny27-days');
-    const sync = patch => page.evaluate(config => window.__agCny27Voxel.syncConfig(config), patch);
-    const select = marketHour => sync({ marketHour });
+    const sync = (patch: Partial<Config>) => page.evaluate(config => window.__agCny27Voxel!.syncConfig(config), patch);
+    const select = (marketHour: Config['marketHour']) => sync({ marketHour });
     const hour = () => stage.getAttribute('data-hour');
     const scene = () => stage.getAttribute('data-scene');
     const weather = () => stage.getAttribute('data-weather');
-    const plaque = () => sign.getAttribute('data-value');
-    const time = async ms => {
+    const plaque = async () => {
+      const value = await sign.getAttribute('data-value');
+      assert.ok(value, 'Expected a market sign');
+      return value;
+    };
+    const time = async (ms: number) => {
       await page.clock.setSystemTime(midnight + ms);
       await page.clock.runFor(620);
     };
-    const busy = async (on, cancel = false) => {
-      await page.locator('[data-testid=input-cancel-button]').evaluate((stop, { on, cancel }) => {
+    const busy = async (on: boolean, cancel = false) => {
+      await page.locator('[data-testid=input-cancel-button]').evaluate((stop: HTMLElement, { on, cancel }) => {
         if (cancel) stop.click();
         stop.hidden = !on;
-        stop.previousElementSibling.hidden = on;
+        (stop.previousElementSibling as HTMLElement).hidden = on;
       }, { on, cancel });
       await page.clock.runFor(650);
     };
@@ -133,7 +159,7 @@ async function checkMarketHours(markup) {
 
     // The automatic calendar rolls over at local midnight even with a pinned
     // watch. Construct the boundary in the browser so it follows local DST.
-    const seasons = ['spring','summer','autumn','winter'];
+    const seasons = ['spring','summer','autumn','winter'] as const;
     await select('shen');
     for (const [i, season] of seasons.entries()) {
       const boundary = await page.evaluate(month => +new Date(2027, month, 1), 2 + 3*i);
@@ -157,10 +183,10 @@ async function checkMarketHours(markup) {
     await time(3600000);
     assert.equal(await stage.getAttribute('data-festival'), '');
 
-    const watches = ['zi','chou','yin','mao','chen','si','wu','wei','shen','you','xu','hai'];
+    const watches = ['zi','chou','yin','mao','chen','si','wu','wei','shen','you','xu','hai'] as const;
     const evenings = { spring: /^(桃花灯市|杏花微雨)$/, summer: /^夏夜流萤$/,
       autumn: /^桂香满街$/, winter: /^冬夜听雪$/ };
-    const roofs = new Set(), noons = new Set();
+    const roofs = new Set<string>(), noons = new Set<string>();
     for (const season of seasons) {
       const previous = await hour();
       await sync({ marketScene: season });
@@ -171,7 +197,7 @@ async function checkMarketHours(markup) {
         assert.equal(await hour(), key);
         assert.equal(await street.getAttribute('data-open'), '3', season + ' ' + key);
         assert.equal((await plaque()).length, 4);
-        if (key === 'wu') noons.add(await page.locator('.ag-cny27-horizon').evaluate(c => c.toDataURL()));
+        if (key === 'wu') noons.add(await page.locator('.ag-cny27-horizon').evaluate((c: HTMLCanvasElement) => c.toDataURL()));
         if (season === 'spring' && key === 'mao') {
           assert.equal(await weather(), 'rain');
           assert.equal(await plaque(), '春雨初市');
@@ -194,9 +220,9 @@ async function checkMarketHours(markup) {
       });
       assert.ok(url.startsWith('data:image/webp;base64,'));
       roofs.add(url);
-      const frozen = await house.evaluate(c => c.toDataURL());
+      const frozen = await house.evaluate((c: HTMLCanvasElement) => c.toDataURL());
       await page.clock.runFor(1200);
-      assert.ok(await house.evaluate((c, frame) => c.toDataURL() === frame, frozen), season);
+      assert.ok(await house.evaluate((c: HTMLCanvasElement, frame) => c.toDataURL() === frame, frozen), season);
     }
     assert.equal(roofs.size, 4, 'Each season should have its own street render');
     assert.equal(noons.size, 4, 'Noon scenery should vary between seasons');
@@ -205,7 +231,7 @@ async function checkMarketHours(markup) {
     assert.equal(await plaque(), '荷塘月色');
     await sync({ seasonEffects: true });
     assert.equal(await plaque(), '夏夜流萤');
-    for (const marketWeather of ['snow','mist','clear','rain']) {
+    for (const marketWeather of ['snow','mist','clear','rain'] as const) {
       await sync({ marketWeather });
       assert.equal(await weather(), marketWeather);
       assert.equal(await scene(), 'summer');
@@ -218,8 +244,8 @@ async function checkMarketHours(markup) {
     assert.equal(await plaque(), '新春大吉');
     await sync({ marketWeather: 'auto' });
 
-    const lights = {};
-    const landscapes = new Set();
+    const lights: Record<string, Record<string, number>> = {};
+    const landscapes = new Set<string>();
     for (const [i, key] of watches.entries()) {
       await select(key);
       assert.equal(await hour(), key);
@@ -230,7 +256,7 @@ async function checkMarketHours(markup) {
         lights[key] = await marketLights(page, street);
       }
       assert.ok((await plaque()).startsWith('子丑寅卯辰巳午未申酉戌亥'[i]));
-      landscapes.add(await page.locator('.ag-cny27-horizon').evaluate(c => c.toDataURL()));
+      landscapes.add(await page.locator('.ag-cny27-horizon').evaluate((c: HTMLCanvasElement) => c.toDataURL()));
     }
     for (const [area, evening] of Object.entries(lights.xu)) {
       assert.ok(evening > 100, `Missing evening illumination in ${area}`);
@@ -261,7 +287,7 @@ async function checkMarketHours(markup) {
 
     // Chromium delivers the media event outside Playwright's virtual clock.
     await page.evaluate(() => {
-      window.motionResumed = new Promise(resolve =>
+      window.motionResumed = new Promise<void>(resolve =>
         matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => resolve(), { once: true }));
     });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -270,7 +296,7 @@ async function checkMarketHours(markup) {
     await busy(true);
     await page.clock.runFor(2600);
     assert.equal(await street.getAttribute('data-region'), 'bridge', 'Night watch leaves the tea house');
-    for (const marketScene of [...seasons, 'classic']) {
+    for (const marketScene of [...seasons, 'classic'] as const) {
       await sync({ marketScene });
       await page.clock.runFor(65);
       assert.equal(await street.getAttribute('data-region'), 'bridge', 'Keep the traveller on the bridge');
@@ -300,9 +326,9 @@ async function checkMarketHours(markup) {
 
 // Drive a full crossing on a separate clock. Keep the real-time tests below
 // independent of frame rate and catch even a brief transition at the doorway.
-async function checkJourney(markup, expression) {
+async function checkJourney(markup: string, expression: string) {
   const route = await browser.newPage({ viewport: { width: 900, height: 400 } });
-  const errors = [];
+  const errors: string[] = [];
   route.on('pageerror', error => errors.push(error.message));
   route.setDefaultTimeout(3500);
   try {
@@ -310,7 +336,7 @@ async function checkJourney(markup, expression) {
     await route.clock.install({ time: now });
     await route.clock.pauseAt(now + 1500);
     await route.setContent(markup);
-    assert.equal((await route.evaluate(expression)).mounted, true);
+    assert.equal((await route.evaluate<{ mounted: boolean }>(expression)).mounted, true);
     await route.clock.runFor(200);
     const passage = route.locator('canvas.ag-cny27-passage');
     await route.locator('canvas.ag-cny27-passage[data-region="stall"]').waitFor();
@@ -327,15 +353,15 @@ async function checkJourney(markup, expression) {
     // Sample each bank and the market independently while the bearer is still
     // at the tower. Exclude the overhead lamps, the ram's keeper and the doors.
     const actors = await route.locator('.ag-cny27-frieze').evaluateHandle(rim => {
-      const stall = rim.querySelector('canvas.ag-cny27-visitors');
-      const bridge = rim.querySelector('canvas.ag-cny27-walkers');
-      const street = rim.querySelector('canvas.ag-cny27-passage');
-      const sample = (canvas, x, width, y = 22, height = 33) => {
+      const stall = rim.querySelector<HTMLCanvasElement>('canvas.ag-cny27-visitors')!;
+      const bridge = rim.querySelector<HTMLCanvasElement>('canvas.ag-cny27-walkers')!;
+      const street = rim.querySelector<HTMLCanvasElement>('canvas.ag-cny27-passage')!;
+      const sample = (canvas: HTMLCanvasElement, x: number, width: number, y = 22, height = 33) => {
         const k = canvas.width / canvas.clientWidth;
         const left = (x - canvas.offsetLeft) * k;
-        return canvas.getContext('2d').getImageData(left, y*k, width*k, height*k).data;
+        return canvas.getContext('2d')!.getImageData(left, y*k, width*k, height*k).data;
       };
-      const encounters = new Set();
+      const encounters = new Set<string>();
       const observer = new MutationObserver(() => {
         if (stall.dataset.greeting === 'true') encounters.add('stall');
         if (bridge.dataset.ram === 'curious') encounters.add('ram');
@@ -353,10 +379,10 @@ async function checkJourney(markup, expression) {
     });
     const idleFrame = () => actors.evaluateHandle(a => a.frame());
     const early = await idleFrame();
-    const thinking = show => route.locator('[data-testid=input-cancel-button]').evaluate((stop, on) => {
+    const thinking = (show: boolean) => route.locator('[data-testid=input-cancel-button]').evaluate((stop: HTMLElement, on) => {
       if (!on) stop.click();
       stop.hidden = !on;
-      stop.previousElementSibling.hidden = on;
+      (stop.previousElementSibling as HTMLElement).hidden = on;
     }, show);
     await route.clock.runFor(2000);
     assert.equal(await passage.getAttribute('data-stalls'), '3');
@@ -365,7 +391,7 @@ async function checkJourney(markup, expression) {
     await route.clock.runFor(2000);
     const { solid, changed, active } = await actors.evaluate((a, [early, middle]) => {
       const last = a.frame();
-      const difference = (p, q, minAlpha) => {
+      const difference = (p: Uint8ClampedArray, q: Uint8ClampedArray, minAlpha: number) => {
         let solid = 0, changed = 0;
         for (let i = 0; i < p.length; i += 4) {
           if (p[i+3] > 200) solid++;
@@ -376,7 +402,7 @@ async function checkJourney(markup, expression) {
         return { solid: solid*4/p.length, changed: changed*4/p.length };
       };
       // Silhouettes on the banks should move, not just their soft glows.
-      const active = ['stall', 'ram', 'bridge'].filter(k =>
+      const active = (['stall', 'ram', 'bridge'] as const).filter(k =>
         difference(middle[k], last[k], 192).changed > .001 ||
         difference(early[k], middle[k], 192).changed > .001);
       return { ...difference(middle.market, last.market, 0), active };
@@ -415,8 +441,8 @@ async function checkJourney(markup, expression) {
       return [...a.encounters];
     }), ['stall', 'ram', 'bridge'], 'Missing or out-of-order greetings on the way to the tea house');
     await actors.dispose();
-    assert.ok(await route.locator('canvas.ag-cny27-walkers').evaluate(canvas => {
-      const pixels = canvas.getContext('2d').getImageData(159*4,45*4,10*4,2*4).data;
+    assert.ok(await route.locator('canvas.ag-cny27-walkers').evaluate((canvas: HTMLCanvasElement) => {
+      const pixels = canvas.getContext('2d')!.getImageData(159*4,45*4,10*4,2*4).data;
       let solid = 0;
       for (let i = 3; i < pixels.length; i += 4) solid += Number(pixels[i] > 220);
       return solid > .85*pixels.length/4;
@@ -432,10 +458,11 @@ async function checkJourney(markup, expression) {
 }
 
 try {
+  await checkBrowserPages(browser);
   await checkSidebarButton();
   const page = await browser.newPage({ viewport: { width: 900, height: 400 } });
   page.setDefaultTimeout(3500);
-  const errors = [];
+  const errors: string[] = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('request', req => errors.push('Unexpected request: ' + req.url().slice(0, 64)));
   await page.setContent(`<!doctype html><html data-theme="light"><style>
@@ -479,7 +506,7 @@ try {
       <button class="action" data-testid="input-cancel-button" hidden>■</button>
     </div></div></div></section></body></html>`);
   await page.evaluate(() => {
-    const shadow = document.getElementById('ag-pulse-status-bar').attachShadow({ mode: 'open' });
+    const shadow = document.getElementById('ag-pulse-status-bar')!.attachShadow({ mode: 'open' });
     for (const [label, title] of [
       ['Token · Cache', '180.5 · 4.7M · 92.4%'], ['Limits', '5h 91% · Wk 54%'],
       ['Context window', 'Ctx 88% (452.5K / 512K)']
@@ -514,7 +541,7 @@ try {
     });
     await frieze.waitFor({ state: 'visible' });
     assert.equal(await frieze.getAttribute('aria-hidden'), 'true');
-    const frame = await frieze.evaluate(node => new Promise(resolve => {
+    const frame = await frieze.evaluate(node => new Promise<Frame>(resolve => {
       // Bounding boxes alone miss clipping by an ancestor's overflow or paint containment.
       const observer = new IntersectionObserver(([entry]) => {
         observer.disconnect();
@@ -526,12 +553,13 @@ try {
     }));
     assert.equal(frame.position, 'absolute');
     assert.equal(frame.pointerEvents, 'none');
-    assert.ok(frame.height >= 24 && frame.bottom <= (await card.boundingBox()).y + 2,
+    assert.ok(frame.height >= 24 && frame.bottom <= (await box(card)).y + 2,
       'Frieze must stay above the card except for its two-pixel seam');
     assert.ok(frame.ratio > .98, 'Outer artwork must not be clipped');
     const [west, east] = await Promise.all(['parade', 'garden'].map(side =>
       card.locator('.ag-cny27-' + side).boundingBox()));
-    const bounds = await card.boundingBox();
+    const bounds = await box(card);
+    assert.ok(west);
     assert.ok(west.x >= bounds.x && west.x + west.width <= bounds.x + bounds.width);
     if (east) {
       assert.ok(west.x + west.width <= east.x, 'Street halves overlap at ' + bounds.width);
@@ -547,19 +575,20 @@ try {
   }
   const baseline = await geometry();
   const markup = await page.content();
+  assert.ok(baseline[1]);
   assert.equal(baseline[1].width, 766);
   assert.equal(baseline[1].height, 80);
   // The original crowd, procession and firework checks need a fully open street.
   const { expression } = buildInjectPayload({ marketScene: 'classic', marketHour: 'xu' }, { contextPct: 14.2 });
   assert.equal(await page.evaluate(READ_ACTIVE_CONV_EXPRESSION), 'current');
-  assert.equal((await page.evaluate(expression)).mounted, true);
+  assert.equal((await page.evaluate<{ mounted: boolean }>(expression)).mounted, true);
   assert.deepEqual(await geometry(), baseline);
   await checkFrame();
   // Actions over either the stall or the new central street must stay clickable.
   const parade = card.locator('.ag-cny27-parade');
   const garden = card.locator('.ag-cny27-garden');
   const passage = card.locator('canvas.ag-cny27-passage');
-  assert.equal((await passage.boundingBox()).width, (await frieze.boundingBox()).width);
+  assert.equal((await box(passage)).width, (await box(frieze)).width);
   assert.equal(await passage.evaluate(n => getComputedStyle(n).pointerEvents), 'none');
   assert.equal(await parade.locator('.ag-cny27-roofs').evaluate(async node => {
     const image = new Image();
@@ -567,7 +596,7 @@ try {
     await image.decode();
     return image.naturalWidth / image.naturalHeight;
   }), 512 / 56);
-  const isClear = node => node.evaluate(n => !n.hasAttribute('data-obstructed'));
+  const isClear = (node: Locator) => node.evaluate(n => !n.hasAttribute('data-obstructed'));
   assert.ok(await isClear(parade) && await isClear(garden));
   // The new-chat workspace picker sits above the card but inside the shell.
   // It changes the shell height without resizing the card.
@@ -581,22 +610,23 @@ try {
     node.prepend(picker);
   });
   await page.waitForFunction(() => {
-    const rim = document.querySelector('.ag-cny27-frieze').getBoundingClientRect();
-    return rim.bottom <= document.getElementById('workspace-picker').getBoundingClientRect().top + 1;
+    const rim = document.querySelector('.ag-cny27-frieze')!.getBoundingClientRect();
+    return rim.bottom <= document.getElementById('workspace-picker')!.getBoundingClientRect().top + 1;
   });
   assert.ok(await isClear(parade) && await isClear(passage) && await isClear(garden));
   await page.locator('#workspace-picker').click();
   await page.waitForFunction(() => {
-    const rim = document.querySelector('.ag-cny27-frieze').getBoundingClientRect();
-    return Math.abs(rim.bottom-document.querySelector('.surface-composer-card').getBoundingClientRect().top) < 3;
+    const rim = document.querySelector('.ag-cny27-frieze')!.getBoundingClientRect();
+    return Math.abs(rim.bottom-document.querySelector('.surface-composer-card')!.getBoundingClientRect().top) < 3;
   });
   await page.locator('section').evaluate(n => n.style.removeProperty('padding-top'));
-  const checkFade = async (part, entering) => {
+  const checkFade = async (part: string, entering: boolean) => {
     const result = await card.locator('.ag-cny27-' + part).evaluate(node => {
-      const fade = node.getAnimations().find(a => a.transitionProperty === 'opacity');
-      if (!fade) return null;
-      const {delay,duration} = fade.effect.getTiming();
-      const sample = u => {
+      const fade = node.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === 'opacity');
+      if (!fade?.effect) return null;
+      const { delay = 0, duration } = fade.effect.getTiming();
+      if (typeof duration !== 'number') return null;
+      const sample = (u: number) => {
         fade.currentTime = delay + duration*u;
         return Number(getComputedStyle(node).opacity);
       };
@@ -609,8 +639,8 @@ try {
     assert.ok(entering ? a < b && b < c : a > b && b > c, 'Expected a gradual fade');
     return result.duration;
   };
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.ag-cny27-parade')).opacity === '1');
-  for (const [part, x] of [['parade', 12], ['passage', 310]]) {
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.ag-cny27-parade')!).opacity === '1');
+  for (const [part, x] of [['parade', 12], ['passage', 310]] as const) {
     await shell.evaluate((node, left) => {
       const action = document.createElement('button');
       action.id = 'above';
@@ -630,26 +660,26 @@ try {
     const back = await checkFade(part, true);
     assert.ok(back > away, 'The street should yield quickly and reappear gently');
     assert.ok(await isClear(parade) && await isClear(passage));
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('.ag-cny27-passage')).opacity === '1');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.ag-cny27-passage')!).opacity === '1');
   }
   await editor.focus();
   await checkFrame();
-  assert.equal((await page.evaluate(expression)).reused, true);
+  assert.equal((await page.evaluate<{ reused: boolean }>(expression)).reused, true);
   assert.equal(await stage.count(), 1);
   assert.equal(await stage.getAttribute('data-state'), 'idle');
   const walkers = garden.locator('canvas.ag-cny27-walkers');
   await walkers.waitFor();
   assert.deepEqual(await walkers.boundingBox(), await garden.boundingBox());
-  assert.deepEqual(await walkers.evaluate(n => [n.width, n.height, getComputedStyle(n).pointerEvents]),
+  assert.deepEqual(await walkers.evaluate((n: HTMLCanvasElement) => [n.width, n.height, getComputedStyle(n).pointerEvents]),
     [1024, 224, 'none']);
   // Compare opaque silhouettes over the arch, ignoring soft glows and other
   // animated layers. Wait for the artwork to decode again after each remount.
   async function bridgeFrame() {
     const frame = await page.waitForFunction(() => {
-      const canvas = document.querySelector('.ag-cny27-garden canvas.ag-cny27-walkers');
+      const canvas = document.querySelector<HTMLCanvasElement>('.ag-cny27-garden canvas.ag-cny27-walkers');
       if (!canvas) return false;
-      const { data, width } = canvas.getContext('2d').getImageData(50 * 4, 13 * 4, 84 * 4, 43 * 4);
-      const columns = new Array(width).fill(0);
+      const { data, width } = canvas.getContext('2d')!.getImageData(50 * 4, 13 * 4, 84 * 4, 43 * 4);
+      const columns = new Array<number>(width).fill(0);
       for (let i = 0; i < data.length / 4; i++) {
         if (data[i * 4 + 3] >= 192) columns[i % width]++;
       }
@@ -657,9 +687,10 @@ try {
     }, null, { polling: 50 });
     const pixels = await frame.jsonValue();
     await frame.dispose();
+    assert.ok(pixels);
     return pixels;
   }
-  async function expectParked(reason) {
+  async function expectParked(reason: string) {
     await page.waitForTimeout(1100);
     const parked = await passage.getAttribute('data-bearer-x');
     assert.ok(parked, 'Expected the bearer to be on the street');
@@ -669,22 +700,22 @@ try {
   const resting = await bridgeFrame();
   assert.ok(resting.some(height => height < 43 * 4), 'Walkers must leave the sky transparent');
   const strand = card.locator('.ag-cny27-garland');
-  const expectLevel = async pct => {
+  const expectLevel = async (pct: number) => {
     await page.waitForFunction(p => {
-      const target = document.querySelector('.ag-cny27-garland').dataset;
+      const target = document.querySelector<HTMLElement>('.ag-cny27-garland')!.dataset;
       return target.pct === String(p) && target.whole === String(Math.floor(p / 5)) &&
-        document.querySelector('.ag-cny27-sparks').dataset.lit === '10';
+        document.querySelector<HTMLElement>('.ag-cny27-sparks')!.dataset.lit === '10';
     }, pct);
   };
   const compacting = card.locator('.ag-cny27-garland[data-action="compact"]');
   const panel = page.locator('[aria-label="Context window"]');
-  const setPanel = (pct, cap=512) => panel.evaluate((node, [value, cap]) => {
+  const setPanel = (pct: number, cap = 512) => panel.evaluate((node: HTMLElement, [value, cap]) => {
     node.title = 'Ctx ' + value + '% (used / ' + cap + 'K)';
     node.textContent = value + '% · 3T';
   }, [pct, cap]);
   await strand.waitFor({ state: 'visible' });
   await expectLevel(88);
-  assert.ok((await strand.boundingBox()).x + (await strand.boundingBox()).width < 900);
+  assert.ok((await box(strand)).x + (await box(strand)).width < 900);
   assert.equal(await strand.evaluate(n => getComputedStyle(n).pointerEvents), 'none');
   assert.equal(await card.locator('.ag-cny27-track, .ag-cny27-meter').count(), 0);
   await page.evaluate(buildTelemetryPushExpression({ conversationId: 'current', contextPct: 26 }));
@@ -716,16 +747,16 @@ try {
   await expectLevel(0);
   await page.evaluate(buildTelemetryPushExpression({ conversationId: 'next', contextPct: 100 }));
   await expectLevel(100);
-  await footer.evaluate((node, panel) => node.querySelector('.tools').before(panel), dashboard);
+  await footer.evaluate((node, panel) => node.querySelector('.tools')!.before(panel), dashboard);
   await expectLevel(85);
   assert.equal(await compacting.count(), 0);
   await dashboard.dispose();
 
-  const busy = on => cancel.evaluate((node, show) => {
+  const busy = (on: boolean) => cancel.evaluate((node: HTMLElement, show) => {
     node.hidden = !show;
-    node.previousElementSibling.hidden = show;
+    (node.previousElementSibling as HTMLElement).hidden = show;
   }, on);
-  const until = state => page.locator('.ag-cny27-stage[data-state="' + state + '"]').waitFor();
+  const until = (state: AnimationState) => page.locator('.ag-cny27-stage[data-state="' + state + '"]').waitFor();
   await busy(true);
   await until('thinking');
   await expectLevel(85);
@@ -757,21 +788,21 @@ try {
       await strand.waitFor({ state: 'hidden' });
       assert.equal(await card.locator('.ag-cny27-track, .ag-cny27-meter').count(), 0);
     }
-    assert.equal((await card.boundingBox()).width, width);
+    assert.equal((await box(card)).width, width);
     if (width === 520) {
       await page.waitForFunction(() => {
-        const street = document.querySelector('canvas.ag-cny27-passage');
+        const street = document.querySelector<HTMLCanvasElement>('canvas.ag-cny27-passage');
         return street && Number(street.dataset.stalls) < 3;
       });
     }
     if (width <= 385) assert.equal(await passage.isVisible(), false);
     if (width > 331 && width <= 385) {
-      for (const marketScene of ['spring', 'summer', 'autumn', 'winter']) {
-        await page.evaluate(marketScene => window.__agCny27Voxel.syncConfig({marketScene}),marketScene);
+      for (const marketScene of ['spring', 'summer', 'autumn', 'winter'] as const) {
+        await page.evaluate(marketScene => window.__agCny27Voxel!.syncConfig({marketScene}),marketScene);
         await frieze.locator('.ag-cny27-visitors[data-booth="' + marketScene + '"]').waitFor();
         await checkFrame();
       }
-      await page.evaluate(() => window.__agCny27Voxel.syncConfig({marketScene:'classic'}));
+      await page.evaluate(() => window.__agCny27Voxel!.syncConfig({marketScene:'classic'}));
     }
     assert.equal(await page.locator('#ag-pulse-status-bar').isVisible(), width > 680);
     assert.equal(await page.locator('.tools').isVisible(), width > 370);
@@ -779,14 +810,14 @@ try {
       await editor.fill(text);
       await page.waitForTimeout(110);
       await checkFrame();
-      const art = await page.locator('.ag-cny27-painting').boundingBox();
-      assert.ok(art.y + art.height <= (await footer.boundingBox()).y);
+      const art = await box(page.locator('.ag-cny27-painting'));
+      assert.ok(art.y + art.height <= (await box(footer)).y);
       const painted = await geometry();
-      await page.evaluate(() => window.__agCny27Voxel.syncConfig({ enabled: false }));
+      await page.evaluate(() => window.__agCny27Voxel!.syncConfig({ enabled: false }));
       assert.deepEqual(await geometry(), painted);
       assert.deepEqual(await shellPaint(), nativePaint);
       assert.equal(await frieze.count(), 0);
-      await page.evaluate(() => window.__agCny27Voxel.syncConfig({ enabled: true }));
+      await page.evaluate(() => window.__agCny27Voxel!.syncConfig({ enabled: true }));
     }
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -802,9 +833,9 @@ try {
   // Warm up readback first. Chrome can switch the backing store to the CPU
   // on the second read, rounding translucent colors differently by one bit.
   const parked = await frieze.evaluateHandle(rim => {
-    const canvases = rim.querySelectorAll('canvas.ag-cny27-passage, canvas.ag-cny27-visitors, canvas.ag-cny27-walkers');
+    const canvases = rim.querySelectorAll<HTMLCanvasElement>('canvas.ag-cny27-passage, canvas.ag-cny27-visitors, canvas.ag-cny27-walkers');
     return Array.from(canvases, canvas => {
-      const pixels = () => canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+      const pixels = () => canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data;
       pixels();
       const before = pixels();
       return () => {
@@ -821,7 +852,7 @@ try {
   assert.deepEqual(await parked.evaluate(checks => checks.map(check => check())), [true,true,true],
     'The street, stall or bridge ignored reduced motion');
   await parked.dispose();
-  await page.evaluate(() => window.__agCny27Voxel.syncConfig({contextMeterEnabled:false}));
+  await page.evaluate(() => window.__agCny27Voxel!.syncConfig({contextMeterEnabled:false}));
   assert.equal(await strand.isVisible(), false);
   assert.equal(await card.locator('.ag-cny27-track, .ag-cny27-meter').count(), 0);
   assert.equal(await frieze.evaluate(n => n.getAnimations({subtree: true}).length), 0);

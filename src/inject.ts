@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 // Antigravity Lantern Fair (上元灯市) — CDP Injector & Watch/Sidecar Daemon.
 // Usage:
-//   node src/inject.mjs           # One-shot inject into active Antigravity windows
-//   node src/inject.mjs --watch   # Background daemon: auto-inject new windows + heartbeat lease + read-only telemetry
-//   node src/inject.mjs --status  # Inspect CDP port, plugin status, daemon PID, and latest read-only telemetry
+//   node src/inject.ts           # One-shot inject into active Antigravity windows
+//   node src/inject.ts --watch   # Background daemon: auto-inject new windows + heartbeat lease + read-only telemetry
+//   node src/inject.ts --status  # Inspect CDP port, plugin status, daemon PID, and latest read-only telemetry
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   DATA_DIR,
   LEGACY_PID_FILE,
@@ -26,9 +25,10 @@ import {
   resolvePortFile,
   waitForProcessExit,
   writeLockInfo,
-} from './cdp/port.mjs';
-import { CdpSession, listEligiblePages } from './cdp/transport.mjs';
-import { readActiveTelemetry, isSqliteAvailable } from './telemetry/context-reader.mjs';
+} from './cdp/port.ts';
+import type { LiveStatus, Telemetry } from './shared/types.ts';
+import { CdpSession, listEligiblePages, type PageTarget } from './cdp/transport.ts';
+import { readActiveTelemetry, isSqliteAvailable } from './telemetry/context-reader.ts';
 import {
   buildConfigSyncExpression,
   buildHeartbeatExpression,
@@ -37,9 +37,26 @@ import {
   LAUNCH_FIREWORK_EXPRESSION,
   READ_ACTIVE_CONV_EXPRESSION,
   TEARDOWN_EXPRESSION,
-} from './compiler/build-payload.mjs';
+} from './compiler/build-payload.ts';
 
-function log(...parts) {
+interface DaemonOptions {
+  managedBySidecar?: boolean;
+  replaceExisting?: boolean;
+  webUiPort?: number | null;
+  onShutdown?: (() => Promise<void> | void) | null;
+}
+
+interface AttachedWindow {
+  session: CdpSession;
+  scriptId: string | null;
+  lastAssetHash: string;
+  lastHash: string;
+  lastPushKey: string;
+  lastLeaseAt: number;
+  lastLeaseMs: number;
+}
+
+function log(...parts: unknown[]) {
   const ts = new Date().toISOString().slice(11, 19);
   console.log(`[lantern-fair ${ts}]`, ...parts);
 }
@@ -53,7 +70,7 @@ export async function getStatus() {
   const port = readCdpPort(portFile, process.env, alive ? lock?.cdpPort : null);
   const telemetry = readActiveTelemetry();
 
-  let pages = [];
+  let pages: PageTarget[] = [];
   if (port) {
     try {
       pages = await listEligiblePages(port);
@@ -83,7 +100,7 @@ export async function getStatus() {
 
 // The window may change conversations between the DOM lookup and SQLite
 // read. Check again in the same JS turn as the update before painting it.
-function boundPush(telemetry) {
+function boundPush(telemetry: Telemetry) {
   return `(${READ_ACTIVE_CONV_EXPRESSION} === ${JSON.stringify(telemetry.conversationId)}
     ? ${buildTelemetryPushExpression(telemetry)}
     : { ok: false, changed: true })`;
@@ -110,20 +127,20 @@ export async function runOnce() {
     let session = null;
     try {
       session = await CdpSession.connect(page.webSocketDebuggerUrl);
-      const conversationId = await session.evaluate(READ_ACTIVE_CONV_EXPRESSION, 2500);
+      const conversationId = await session.evaluate<string>(READ_ACTIVE_CONV_EXPRESSION, 2500);
       let telemetry = readActiveTelemetry({ conversationId, allowLatest: false });
       const { expression, codeHash } = buildInjectPayload(cfg, telemetry);
       const res = await session.evaluate(expression, 8000);
       const pushed = await session.evaluate(boundPush(telemetry), 4000);
       if (pushed?.changed) {
-        const current = await session.evaluate(READ_ACTIVE_CONV_EXPRESSION, 2500);
+        const current = await session.evaluate<string>(READ_ACTIVE_CONV_EXPRESSION, 2500);
         telemetry = readActiveTelemetry({ conversationId: current, allowLatest: false });
         await session.evaluate(boundPush(telemetry), 4000);
       }
       if (res?.ok) injected += 1;
       log(`Injected "${(page.title || 'Antigravity').slice(0, 48)}" ->`, JSON.stringify(res), `(hash=${codeHash}, ctx=${telemetry.contextPct}%)`);
     } catch (err) {
-      log(`Failed on target "${page.title || page.id}":`, err.message);
+      log(`Failed on target "${page.title || page.id}":`, err instanceof Error ? err.message : String(err));
     } finally {
       session?.close();
     }
@@ -131,7 +148,13 @@ export async function runOnce() {
   return { ok: injected > 0, injected };
 }
 
-export function shouldRenewLease({ now, lastLeaseAt = 0, lastLeaseMs = 0, leaseMs = 0, leaseRenewInterval = 0 }) {
+export function shouldRenewLease({ now, lastLeaseAt = 0, lastLeaseMs = 0, leaseMs = 0, leaseRenewInterval = 0 }: {
+  now: number;
+  lastLeaseAt?: number;
+  lastLeaseMs?: number;
+  leaseMs?: number;
+  leaseRenewInterval?: number;
+}) {
   if (!lastLeaseAt) return true;
   if (lastLeaseMs !== leaseMs) return true;
   return now - lastLeaseAt >= leaseRenewInterval;
@@ -139,7 +162,7 @@ export function shouldRenewLease({ now, lastLeaseAt = 0, lastLeaseMs = 0, leaseM
 
 export function createWakeableSleeper() {
   let pending = false;
-  let wakeActive = null;
+  let wakeActive: (() => void) | null = null;
 
   return {
     wake() {
@@ -156,14 +179,14 @@ export function createWakeableSleeper() {
     isPending() {
       return pending;
     },
-    sleep(ms, isStopping = () => false) {
+    sleep(ms: number, isStopping = () => false): Promise<void> {
       if (pending || isStopping()) return Promise.resolve();
-      return new Promise((resolve) => {
+      return new Promise<void>((resolve) => {
         if (pending || isStopping()) {
           resolve();
           return;
         }
-        let timer = null;
+        let timer: NodeJS.Timeout | null = null;
         const finish = () => {
           if (timer) {
             clearTimeout(timer);
@@ -185,9 +208,9 @@ export function startWatchDaemon({
   replaceExisting = managedBySidecar,
   webUiPort = null,
   onShutdown = null,
-} = {}) {
+}: DaemonOptions = {}) {
   const ownerToken = crypto.randomBytes(12).toString('hex');
-  const sessions = new Map(); // targetId -> { session, scriptId, lastAssetHash, lastHash, lastPushKey, lastLeaseAt, lastLeaseMs }
+  const sessions = new Map<string, AttachedWindow>();
   let stopping = false;
   const sleeper = createWakeableSleeper();
   let currentPort = readCdpPort();
@@ -240,7 +263,7 @@ export function startWatchDaemon({
     return { ok: triggered > 0, windows: triggered };
   };
 
-  const getLiveStatus = () => ({
+  const getLiveStatus = (): LiveStatus => ({
     running: !stopping,
     pid: process.pid,
     cdpPort: currentPort,
@@ -414,7 +437,7 @@ export function startWatchDaemon({
               }
 
               // A page reload can keep the target ID but create a fresh controller.
-              const [documentStart, conversationId] = await entry.session.evaluate(
+              const [documentStart, conversationId] = await entry.session.evaluate<[number, string]>(
                 `[performance.timeOrigin, ${READ_ACTIVE_CONV_EXPRESSION}]`, 2500
               );
               const telemetry = readActiveTelemetry({ conversationId, allowLatest: false });
@@ -454,20 +477,11 @@ export function startWatchDaemon({
   };
 }
 
-export async function runWatchDaemon(options = {}) {
+export async function runWatchDaemon(options: DaemonOptions = {}) {
   return startWatchDaemon(options).done;
 }
 
-function isMain() {
-  if (!process.argv[1]) return false;
-  try {
-    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-  }
-}
-
-if (isMain()) {
+if (import.meta.main) {
   const args = new Set(process.argv.slice(2));
   if (args.has('--status')) {
     console.log(JSON.stringify(await getStatus(), null, 2));

@@ -6,7 +6,7 @@
 
 ## Overview & Safety Invariants
 
-- **Architecture**: Standard Antigravity **Plugin + Sidecar** (`plugin.json` + `sidecars/daemon/sidecar.json` + `assets/logo.svg`), **zero** MCP servers, **zero** `hooks.json`, **zero** `rules/`, **zero** npm dependencies (do **not** run `npm install`).
+- **Architecture**: Standard Antigravity **Plugin + Sidecar** (`plugin.json` + `sidecars/daemon/sidecar.json` + `assets/logo.svg`), **zero** MCP servers, **zero** `hooks.json`, **zero** `rules/`, **zero** runtime npm dependencies. Node runs the TypeScript entry points directly. Browser JavaScript bundles are included in the repository. Skip dependency installation for normal plugin use and `npm test`.
 - **Install & Data Paths**:
   - Plugin bundle (read-only after install): `~/.gemini/config/plugins/antigravity-lantern-fair/`
   - Writable state (lock, logs, optional `config.json`): `~/.gemini/antigravity/sidecar_data/antigravity-lantern-fair/`
@@ -34,8 +34,8 @@ sh ./install.sh --status
 
 Evaluate the results:
 
-1. **Node.js runtime**: `install.sh` automatically checks for `node >= 22.13.0` and falls back to Antigravity's bundled `agy-node`. If neither is found, stop and ask the user to install Node.js `>= 22.13` or launch Antigravity first.
-2. **`npm test`**: Must exit with code `0` (core tests + telemetry binding + lifecycle/teardown tests). If it fails, stop and report the failure.
+1. **Node.js version** must be at least 24.12.0. `install.sh` checks system Node first and then Antigravity's bundled `agy-node` against the same minimum. If neither qualifies, upgrade Node.js or the host before installing.
+2. **`npm test`**: Must exit with code `0` (core tests, distribution checks, telemetry binding and lifecycle tests). If it fails, stop and report the failure.
 3. **`sh ./install.sh --status`**: Outputs structured JSON:
 
 ```json
@@ -84,7 +84,7 @@ Use this decision table:
   ```powershell
   npm run install:plugin
   ```
-  (Equivalent to `node src/install-plugin.mjs --install`; uninstall via `npm run uninstall:plugin`.)
+  (Equivalent to `node src/install-plugin.ts --install`; uninstall via `npm run uninstall:plugin`.)
 
 This syncs the lean plugin bundle to `~/.gemini/config/plugins/antigravity-lantern-fair/`, replaces any older verified daemon, and starts the Sidecar daemon immediately so open windows get the skin right away.
 

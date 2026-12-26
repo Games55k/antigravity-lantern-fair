@@ -1,0 +1,4 @@
+# These browser scripts are generated from TypeScript and checked byte-for-byte.
+src/runtime/lantern-composer.js text eol=lf linguist-generated=true
+sidecars/daemon/panel.js text eol=lf linguist-generated=true
+preview/preview.js text eol=lf linguist-generated=true

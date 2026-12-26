@@ -6,9 +6,9 @@
 
 **Antigravity 输入框上的四季与十二时辰。晨雾初起，黄昏掌灯，夜深为你留一盏灯。**
 
-[![Version](https://img.shields.io/badge/Version-0.1.5-c2410c?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/Version-0.2.0-c2410c?style=flat-square)](package.json)
 [![Architecture](https://img.shields.io/badge/Antigravity-Plugin%20%2B%20Sidecar-b45309?style=flat-square)](#快速开始)
-[![Dependencies](https://img.shields.io/badge/Dependencies-Zero-339933?style=flat-square)](#安全与边界)
+[![Runtime dependencies](https://img.shields.io/badge/Runtime%20dependencies-Zero-339933?style=flat-square)](#安全与边界)
 [![Theme](https://img.shields.io/badge/Theme-Dark%20%26%20Light-7c3aed?style=flat-square)](#深浅色适配)
 [![License](https://img.shields.io/badge/License-MIT-2563eb?style=flat-square)](LICENSE)
 
@@ -32,7 +32,7 @@
 - **檐角鞭炮上下文指示** — 茶楼檐角垂挂红纸鞭炮，每消耗 `5%` 上下文接长一枚（最多 20 枚），高占用时流苏泛起暖光，上下文压缩时自下而上逐节燃放；右侧空间不足时自动隐藏。
 - **无侵入避让与轻量化渲染** — 不改变输入框原有尺寸与控件交互，鼠标点击完全穿透；消息文字或弹窗靠近上沿时自动柔和淡出，长文本覆盖时框内夜景自动淡化。预渲染光晕精灵、静态街景缓存与按需 DOM 检测，打字和空闲零重排负担，支持系统「减少动态效果」。
 - **白天暖纸主题与侧栏设置面板** — 白天模式默认启用柔和宣纸分级暖色背景（侧栏 `#f4ead7`、主区 `#fbf4e6`、卡片 `#fffaf0`），与暖调输入框自然衔接且保留内置浏览器透明打洞区；内置 Antigravity 辅助面板（Sidecar Web UI），可一键开关暖色背景与全部视觉效果并秒级热生效。
-- **标准 Plugin + Sidecar，卸载无残留** — 零第三方依赖、完全离线内联；安装后进入 Antigravity 插件面板直接可见、可开关；禁用或卸载时由守护进程清理 + 页面端心跳租约自毁双重兜底，秒级恢复原生界面。
+- **标准 Plugin + Sidecar，卸载无残留** — 运行时无需安装第三方包，全部素材离线内联；安装后进入 Antigravity 插件面板直接可见、可开关；禁用或卸载时由守护进程清理 + 页面端心跳租约自毁双重兜底，秒级恢复原生界面。
 
 ---
 
@@ -82,7 +82,7 @@
 
 ## 🚀 快速开始
 
-> 零第三方依赖，**无需 `npm install`**。需要 **Node.js >= 22.13**（macOS / Linux 下 `install.sh` 会自动兜底使用 Antigravity 内置的 `agy-node`）。
+> 需要 **Node.js 24.12.0 或更高版本**。安装、运行和预览均**无需 `npm install`**。macOS / Linux 上，`install.sh` 会先检查系统 Node.js，再尝试符合相同版本要求的 Antigravity 内置 `agy-node`。
 
 ### ⚡ 终端一键安装（推荐）
 
@@ -195,13 +195,30 @@ npm run preview
 - **思考与完成状态**：仅监听当前输入框内的停止生成控件，不串扰其他面板。
 - **压缩检测**：同一已知会话中，上下文用量下降 ≥ 15 个百分点且在 350ms 间隔内读数稳定时触发鞭炮燃放动画；切换会话、模型、数据来源或上下文容量时直接更新长度。
 
-### 运行测试与插件校验
+### TypeScript 开发与验证
+
+Node.js 直接执行 `.ts` 入口，只使用可擦除的类型语法。守护进程、安装器、遥测和面板服务都不需要运行时转译器。原有 npm 命令保持不变。直接调用源码的脚本请将 `.mjs` 扩展名改为 `.ts`。从旧版升级时安装器能识别旧守护进程，已有的 `config.json` 可继续使用。
+
+配置和通信类型集中在 [src/shared](src/shared)。浏览器端由 esbuild 生成三个独立脚本，仓库随附构建产物以支持离线安装。修改下表中的源码或它们依赖的共享模块后，请执行 `npm run build` 并同步提交生成的文件。
+
+| 用途 | TypeScript 入口 | 浏览器加载的文件 |
+| --- | --- | --- |
+| 输入框皮肤 | [src/runtime/lantern-composer.ts](src/runtime/lantern-composer.ts) | `src/runtime/lantern-composer.js` |
+| 设置面板 | [sidecars/daemon/panel.ts](sidecars/daemon/panel.ts) | `sidecars/daemon/panel.js` |
+| 预览控件 | [preview/preview.ts](preview/preview.ts) | `preview/preview.js` |
 
 ```sh
-npm test                                    # 运行打包、卫生门禁、隔离数据库及卸载/心跳/锁生命周期测试
-agy plugin validate --strict .              # 校验 Antigravity Plugin + Sidecar 清单
-node test/browser.mjs                       # 可选：需本机已安装 Playwright 与 Chrome，运行端到端集成测试
+npm test                          # 无需安装开发依赖，检查插件、资源、数据库与生命周期
+npm ci                            # 按锁文件安装开发依赖
+npm run build                     # 生成浏览器脚本
+npm run check                     # 严格类型检查、构建产物一致性检查和 npm test
+npm run test:browser              # 用本机 Google Chrome 测试渲染、控制面板和 CDP 全流程
+agy plugin validate --strict .    # 校验 Antigravity Plugin + Sidecar 清单
 ```
+
+浏览器集成测试会创建临时 Chrome 配置、插件副本和会话数据库，仅连接测试进程自己的本机端口。
+
+`npm run typecheck` 分别检查 Node.js、浏览器和测试/录制工具。`npm run build:check` 只检查产物是否与源码一致，不改写文件。CDP 注入时仍会把样式、图集和渲染器内联成一段可离线执行的 JavaScript。
 
 ### 重新渲染上沿 3D 贴图
 

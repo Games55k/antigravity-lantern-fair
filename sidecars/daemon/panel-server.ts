@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import {
   DEFAULT_CONFIG,
   ROOT_DIR,
@@ -14,9 +14,46 @@ import {
   readConfig,
   resetConfig,
   writeConfig,
-} from '../../src/cdp/port.mjs';
+} from '../../src/cdp/port.ts';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+import { isRecord, type Config } from '../../src/shared/config.ts';
+import type { FireworkResult, LiveStatus, PanelState, SavedConfig } from '../../src/shared/types.ts';
+
+interface ApiOptions {
+  configPath?: string;
+  getLiveStatus?: () => LiveStatus;
+  onConfigChanged?: (saved: Config) => void;
+  onTriggerFirework?: () => Promise<FireworkResult>;
+}
+
+// The host provides this module at runtime. Standalone installs use node:http.
+interface SidecarSdk {
+  SidecarApp: new () => {
+    page(path: string, handler: () => string): void;
+    api(path: string, handler: (data: unknown) => unknown, method: 'GET' | 'POST'): void;
+    run(): void;
+  };
+  Response: new (body: string, options: {
+    contentType: string; headers: Record<string, string>; status?: number;
+  }) => unknown;
+}
+
+interface PanelOptions extends ApiOptions {
+  port?: number;
+  useSdk?: boolean;
+  loadSdk?: () => Promise<SidecarSdk | null>;
+}
+
+export interface PanelServer {
+  mode: 'http' | 'sidecar_sdk';
+  port: number;
+  close(): Promise<void> | void;
+}
+
+type ConfigResult = { status: 200; body: SavedConfig }
+  | { status: 400; body: { ok: false; error: string } };
+
+const HERE = import.meta.dirname;
 const LOGO_PATH = path.join(ROOT_DIR, 'assets', 'logo.svg');
 const MAX_BODY_BYTES = 8192;
 const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
@@ -30,28 +67,32 @@ const STATIC_ROUTES = {
   '/logo.svg': { file: LOGO_PATH, type: 'image/svg+xml; charset=utf-8' },
 };
 
-export async function loadSidecarSdk() {
+async function importSdk(specifier: string): Promise<SidecarSdk | null> {
+  const sdk = await import(specifier);
+  return typeof sdk.SidecarApp === 'function' && typeof sdk.Response === 'function' ? sdk : null;
+}
+
+export async function loadSidecarSdk(): Promise<SidecarSdk | null> {
   try {
-    return await import('sidecar_sdk');
+    return await importSdk('sidecar_sdk');
   } catch (err) {
-    if (err?.code !== 'ERR_MODULE_NOT_FOUND' && err?.code !== 'MODULE_NOT_FOUND') throw err;
+    if (!isRecord(err) || (err.code !== 'ERR_MODULE_NOT_FOUND' && err.code !== 'MODULE_NOT_FOUND')) throw err;
     try {
       const resolved = createRequire(import.meta.url).resolve('sidecar_sdk');
-      return await import(pathToFileURL(resolved).href);
+      return await importSdk(pathToFileURL(resolved).href);
     } catch {
       return null;
     }
   }
 }
 
-export function isValidPort(value) {
+export function isValidPort(value: unknown) {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 && n <= 65535;
 }
 
-function readStatic(route) {
+function readStatic(route: keyof typeof STATIC_ROUTES) {
   const entry = STATIC_ROUTES[route];
-  if (!entry) return null;
   return { body: fs.readFileSync(entry.file, 'utf8'), type: entry.type };
 }
 
@@ -60,11 +101,11 @@ function createApiHandlers({
   getLiveStatus = () => ({ running: true, attachedWindows: 0, cdpPort: null }),
   onConfigChanged = () => {},
   onTriggerFirework = async () => ({ ok: false, windows: 0 }),
-} = {}) {
+}: ApiOptions = {}) {
   const readCurrentConfig = () => readConfig(configPath === USER_CONFIG_PATH ? null : configPath);
 
   return {
-    getState() {
+    getState(): PanelState {
       return {
         ok: true,
         config: readCurrentConfig(),
@@ -73,7 +114,7 @@ function createApiHandlers({
         configPath,
       };
     },
-    postConfig(patch) {
+    postConfig(patch: unknown): ConfigResult {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
         return { status: 400, body: { ok: false, error: 'invalid_config_payload' } };
       }
@@ -88,7 +129,7 @@ function createApiHandlers({
         },
       };
     },
-    postReset() {
+    postReset(): { status: 200; body: SavedConfig } {
       const saved = resetConfig(configPath);
       try { onConfigChanged(saved); } catch {}
       return {
@@ -113,12 +154,12 @@ function createApiHandlers({
   };
 }
 
-function readJsonBody(req) {
+function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let raw = '';
     let tooLarge = false;
     req.setEncoding('utf8');
-    req.on('data', (chunk) => {
+    req.on('data', (chunk: string) => {
       raw += chunk;
       if (raw.length > MAX_BODY_BYTES) {
         tooLarge = true;
@@ -138,7 +179,7 @@ function readJsonBody(req) {
   });
 }
 
-export function createFallbackHttpServer(options = {}) {
+export function createFallbackHttpServer(options: ApiOptions = {}) {
   const api = createApiHandlers(options);
   const commonHeaders = {
     'Cache-Control': 'no-store',
@@ -161,7 +202,7 @@ export function createFallbackHttpServer(options = {}) {
       return;
     }
 
-    const sendJson = (status, body) => {
+    const sendJson = (status: number, body: unknown) => {
       res.writeHead(status, { ...commonHeaders, 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(body));
     };
@@ -176,9 +217,9 @@ export function createFallbackHttpServer(options = {}) {
         res.end('// Standalone preview: no host sidecar bridge.\n');
         return;
       }
-      const asset = readStatic(url.pathname);
-      if (asset) {
-        const headers = { ...commonHeaders, 'Content-Type': asset.type };
+      if (Object.hasOwn(STATIC_ROUTES, url.pathname)) {
+        const asset = readStatic(url.pathname as keyof typeof STATIC_ROUTES);
+        const headers: http.OutgoingHttpHeaders = { ...commonHeaders, 'Content-Type': asset.type };
         if (url.pathname === '/') headers['Content-Security-Policy'] = CSP_HEADER;
         res.writeHead(200, headers);
         res.end(asset.body);
@@ -195,7 +236,8 @@ export function createFallbackHttpServer(options = {}) {
           const result = api.postConfig(payload);
           sendJson(result.status, result.body);
         } catch (err) {
-          sendJson(err?.statusCode || 400, { ok: false, error: err?.message || 'bad_request' });
+          const code = isRecord(err) && typeof err.statusCode === 'number' ? err.statusCode : 400;
+          sendJson(code, { ok: false, error: err instanceof Error ? err.message : 'bad_request' });
         }
         return;
       }
@@ -222,7 +264,7 @@ export async function startPanelServer({
   useSdk = Boolean(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT),
   loadSdk = loadSidecarSdk,
   ...apiOptions
-} = {}) {
+}: PanelOptions = {}): Promise<PanelServer> {
   if (!isValidPort(port)) {
     throw new Error(`Invalid panel port: ${port}`);
   }
@@ -231,13 +273,13 @@ export async function startPanelServer({
 
   if (useSdk) {
     const sdk = await loadSdk();
-    if (sdk && typeof sdk.SidecarApp === 'function' && typeof sdk.Response === 'function') {
+    if (sdk) {
       const { SidecarApp, Response } = sdk;
       const app = new SidecarApp();
       const noStore = { 'Cache-Control': 'no-store' };
 
       app.page('/', () => readStatic('/').body);
-      for (const route of ['/panel.css', '/panel.js', '/logo.svg']) {
+      for (const route of ['/panel.css', '/panel.js', '/logo.svg'] as const) {
         app.api(route, () => {
           const asset = readStatic(route);
           return new Response(asset.body, { contentType: asset.type, headers: noStore });
@@ -268,7 +310,7 @@ export async function startPanelServer({
   }
 
   const server = createFallbackHttpServer(apiOptions);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => {
       server.off('error', reject);
@@ -281,7 +323,7 @@ export async function startPanelServer({
     mode: 'http',
     port: actualPort,
     close() {
-      return new Promise((resolve) => {
+      return new Promise<void>((resolve) => {
         try {
           server.close(() => resolve());
           server.closeAllConnections?.();

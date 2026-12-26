@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { readActiveTelemetry } from '../src/telemetry/context-reader.mjs';
+import { readActiveTelemetry } from '../src/telemetry/context-reader.ts';
 
-function fixture(t, ...rows) {
+function fixture(t: TestContext, ...rows: Buffer[]) {
   const conversationsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-test-'));
   t.after(() => fs.rmSync(conversationsDir, { recursive: true, force: true }));
   const db = new DatabaseSync(path.join(conversationsDir, 'active.db'));
@@ -18,7 +18,7 @@ function fixture(t, ...rows) {
   } finally {
     db.close();
   }
-  return (options = {}) => readActiveTelemetry({ conversationsDir, ...options });
+  return (options: Parameters<typeof readActiveTelemetry>[0] = {}) => readActiveTelemetry({ conversationsDir, ...options });
 }
 
 // A minimal gen_metadata protobuf for 37/100 context, 80/100 cache tokens.

@@ -4,25 +4,33 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { ROOT_DIR, samePath } from '../node-runtime.ts';
+import { DEFAULT_CONFIG, normalizeConfig, isRecord, type Config } from '../shared/config.ts';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const ROOT_DIR = path.resolve(__dirname, '..', '..');
+export { DEFAULT_CONFIG, normalizeConfig, ROOT_DIR };
+
+type HostOptions = { hostConfigPath?: string; rootDir?: string; pluginKeys?: string[] | null };
+type LockInfo = {
+  pid: number;
+  token: string;
+  startedAt: number;
+  cdpPort: number | null;
+  webUiPort: number | null;
+  rootDir: string;
+  legacy: boolean;
+};
+
 export const PLUGIN_NAME = 'antigravity-lantern-fair';
 export const PLUGIN_DIR = path.join(os.homedir(), '.gemini', 'config', 'plugins', PLUGIN_NAME);
-
-function samePath(a, b) {
-  if (!a || !b) return false;
-  const ra = path.resolve(a);
-  const rb = path.resolve(b);
-  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
-}
 
 export function resolveDataDir(env = process.env, rootDir = ROOT_DIR) {
   if (env.AG_LANTERN_DATA_DIR) return path.resolve(env.AG_LANTERN_DATA_DIR);
   if (env.PLUGIN_DATA) {
     const resolved = path.resolve(env.PLUGIN_DATA);
-    if ((env.PLUGIN_ROOT && samePath(env.PLUGIN_ROOT, rootDir)) || path.basename(resolved) === PLUGIN_NAME) {
+    if (
+      (env.PLUGIN_ROOT && samePath(env.PLUGIN_ROOT, rootDir)) ||
+      path.basename(resolved) === PLUGIN_NAME
+    ) {
       return resolved;
     }
   }
@@ -53,7 +61,11 @@ export function resolvePortFile(env = process.env) {
   return path.join(appData, 'Antigravity', 'DevToolsActivePort');
 }
 
-export function readCdpPort(portFile = resolvePortFile(), env = process.env, fallbackPort = null) {
+export function readCdpPort(
+  portFile = resolvePortFile(),
+  env = process.env,
+  fallbackPort: number | null = null
+) {
   if (env.AG_CDP_PORT) {
     const p = Number.parseInt(env.AG_CDP_PORT, 10);
     if (Number.isInteger(p) && p > 0 && p <= 65535) return p;
@@ -68,38 +80,9 @@ export function readCdpPort(portFile = resolvePortFile(), env = process.env, fal
   return Number.isInteger(fb) && fb > 0 && fb <= 65535 ? fb : null;
 }
 
-export const DEFAULT_CONFIG = Object.freeze({
-  enabled: true,
-  marketScene: 'auto',
-  marketWeather: 'auto',
-  seasonEffects: true,
-  marketHour: 'auto',
-  lightWarmBackground: true,
-  sparksEnabled: true,
-  fireworksEnabled: true,
-  contextMeterEnabled: true,
-  cacheGlowEnabled: true,
-  targetFps: 30,
-  pollIntervalMs: 2000,
-});
+const configCache = new Map<string, { key: string; value: Config }>();
 
-const MARKET_SCENES = new Set(['auto', 'spring', 'summer', 'autumn', 'winter', 'classic']);
-const MARKET_WEATHER = new Set(['auto', 'clear', 'mist', 'rain', 'snow']);
-const MARKET_HOURS = new Set(['auto', 'zi', 'chou', 'yin', 'mao', 'chen', 'si', 'wu', 'wei', 'shen', 'you', 'xu', 'hai']);
-
-const BOOLEAN_CONFIG_KEYS = [
-  'enabled',
-  'seasonEffects',
-  'lightWarmBackground',
-  'sparksEnabled',
-  'fireworksEnabled',
-  'contextMeterEnabled',
-  'cacheGlowEnabled',
-];
-
-const configCache = new Map();
-
-function statKey(filePath) {
+function statKey(filePath: string) {
   try {
     const s = fs.statSync(filePath);
     return `${s.mtimeMs}:${s.size}`;
@@ -108,28 +91,7 @@ function statKey(filePath) {
   }
 }
 
-export function normalizeConfig(raw = {}, base = DEFAULT_CONFIG) {
-  const out = { ...DEFAULT_CONFIG, ...base };
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    for (const key of BOOLEAN_CONFIG_KEYS) {
-      if (typeof raw[key] === 'boolean') out[key] = raw[key];
-    }
-    if (MARKET_SCENES.has(raw.marketScene)) out.marketScene = raw.marketScene;
-    if (MARKET_WEATHER.has(raw.marketWeather)) out.marketWeather = raw.marketWeather;
-    if (MARKET_HOURS.has(raw.marketHour)) out.marketHour = raw.marketHour;
-    if (raw.targetFps !== undefined && Number.isFinite(Number(raw.targetFps))) {
-      out.targetFps = Math.round(Number(raw.targetFps));
-    }
-    if (raw.pollIntervalMs !== undefined && Number.isFinite(Number(raw.pollIntervalMs))) {
-      out.pollIntervalMs = Math.round(Number(raw.pollIntervalMs));
-    }
-  }
-  out.targetFps = Math.max(15, Math.min(120, Number(out.targetFps) || DEFAULT_CONFIG.targetFps));
-  out.pollIntervalMs = Math.max(800, Math.min(15000, Number(out.pollIntervalMs) || DEFAULT_CONFIG.pollIntervalMs));
-  return out;
-}
-
-export function readConfig(configPath = null) {
+export function readConfig(configPath: string | null = null): Config {
   const candidates = configPath
     ? [DEFAULT_CONFIG_PATH, configPath]
     : [DEFAULT_CONFIG_PATH, LOCAL_CONFIG_PATH, USER_CONFIG_PATH];
@@ -142,8 +104,8 @@ export function readConfig(configPath = null) {
   for (const candidate of candidates) {
     try {
       if (!fs.existsSync(candidate)) continue;
-      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const parsed: unknown = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (isRecord(parsed)) {
         base = normalizeConfig(parsed, base);
       }
     } catch {
@@ -156,7 +118,7 @@ export function readConfig(configPath = null) {
   return { ...base };
 }
 
-export function writeConfig(patch = {}, configPath = USER_CONFIG_PATH) {
+export function writeConfig(patch: unknown = {}, configPath = USER_CONFIG_PATH) {
   const current = readConfig(configPath === USER_CONFIG_PATH ? null : configPath);
   const next = normalizeConfig(patch, current);
   writeFileAtomicSync(configPath, JSON.stringify(next, null, 2) + '\n', 0o600);
@@ -187,68 +149,77 @@ export function isPluginEnabledInHostConfig({
   hostConfigPath = HOST_CONFIG_PATH,
   rootDir = ROOT_DIR,
   pluginKeys = null,
-} = {}) {
+}: HostOptions = {}) {
   // If running from an installed plugin directory that has been removed on disk, treat as uninstalled.
   if (isInstalledUnderPluginsDir(rootDir) && !fs.existsSync(path.join(rootDir, 'plugin.json'))) {
     return false;
   }
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(hostConfigPath, 'utf8'));
   } catch {
     return true;
   }
-  const plugins = parsed?.plugins;
-  if (!plugins || typeof plugins !== 'object') return true;
+  if (!isRecord(parsed) || !isRecord(parsed.plugins)) return true;
+  const plugins = parsed.plugins;
   const dirKey = path.basename(path.resolve(rootDir));
   const keys = pluginKeys || [...new Set([PLUGIN_NAME, dirKey])];
   for (const key of keys) {
     const entry = plugins[key];
-    if (!entry || typeof entry !== 'object') continue;
+    if (!isRecord(entry)) continue;
     if (entry.enabled === false || entry.disabled === true) return false;
   }
   return true;
 }
 
-export function isPidAlive(pid) {
+export function isPidAlive(pid: number) {
   const n = Number(pid);
   if (!Number.isInteger(n) || n <= 0) return false;
   try {
     process.kill(n, 0);
     return true;
   } catch (err) {
-    return Boolean(err && err.code === 'EPERM');
+    return err instanceof Error && 'code' in err && err.code === 'EPERM';
   }
 }
 
-export function writeFileAtomicSync(filePath, content, mode = 0o600) {
+export function writeFileAtomicSync(filePath: string, content: string, mode = 0o600) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, content, { encoding: 'utf8', mode });
   try {
     fs.renameSync(tmp, filePath);
   } catch (err) {
-    try { fs.unlinkSync(tmp); } catch {}
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
     throw err;
   }
 }
 
-export function readLockInfo(lockPath = PID_FILE) {
+export function readLockInfo(lockPath = PID_FILE): LockInfo | null {
   try {
     const st = fs.lstatSync(lockPath);
     if (st.isSymbolicLink() || !st.isFile()) return null;
     const raw = fs.readFileSync(lockPath, 'utf8').trim();
     if (!raw) return null;
     if (raw.startsWith('{')) {
-      const parsed = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(raw);
+      if (!isRecord(parsed)) return null;
       const pid = Number(parsed?.pid);
       if (!Number.isInteger(pid) || pid <= 0) return null;
       return {
         pid,
         token: typeof parsed.token === 'string' ? parsed.token : '',
         startedAt: Number(parsed.startedAt) || 0,
-        cdpPort: Number.isInteger(Number(parsed.cdpPort)) && Number(parsed.cdpPort) > 0 ? Number(parsed.cdpPort) : null,
-        webUiPort: Number.isInteger(Number(parsed.webUiPort)) && Number(parsed.webUiPort) > 0 ? Number(parsed.webUiPort) : null,
+        cdpPort:
+          Number.isInteger(Number(parsed.cdpPort)) && Number(parsed.cdpPort) > 0
+            ? Number(parsed.cdpPort)
+            : null,
+        webUiPort:
+          Number.isInteger(Number(parsed.webUiPort)) && Number(parsed.webUiPort) > 0
+            ? Number(parsed.webUiPort)
+            : null,
         rootDir: typeof parsed.rootDir === 'string' ? parsed.rootDir : '',
         legacy: false,
       };
@@ -265,11 +236,11 @@ export function readPidFile(pidFile = PID_FILE) {
   return readLockInfo(pidFile)?.pid ?? null;
 }
 
-export function writeLockInfo(lockPath, info) {
+export function writeLockInfo(lockPath: string, info: Omit<LockInfo, 'legacy' | 'webUiPort'> & { webUiPort?: number | null }) {
   writeFileAtomicSync(lockPath, JSON.stringify(info), 0o600);
 }
 
-export function removeLockIfOwner(lockPath, ownerToken) {
+export function removeLockIfOwner(lockPath: string, ownerToken: string) {
   try {
     const cur = readLockInfo(lockPath);
     if (!cur) return;
@@ -279,18 +250,24 @@ export function removeLockIfOwner(lockPath, ownerToken) {
   } catch {}
 }
 
-export function isLanternDaemonCommandLine(commandLine) {
-  const cmd = String(commandLine || '').replace(/\\/g, '/').trim().toLowerCase();
+export function isLanternDaemonCommandLine(commandLine: string) {
+  const cmd = String(commandLine || '')
+    .replace(/\\/g, '/')
+    .trim()
+    .toLowerCase();
   if (!cmd) return false;
   if (/--type=/.test(cmd)) return false;
-  if (/(?:src\/inject\.mjs|sidecars\/daemon\/main\.mjs)\b/.test(cmd)) return true;
-  if (/(?:^|[\s"'=])main\.mjs(?:$|[\s"'])/.test(cmd) && /(?:^|\s|\/)(?:node|nodejs|agy-node)(?:\.exe)?(?:\s|"|'|$)/.test(cmd)) {
+  if (/(?:src\/inject\.(?:ts|mjs)|sidecars\/daemon\/main\.(?:ts|mjs))\b/.test(cmd)) return true;
+  if (
+    /(?:^|[\s"'=])main\.(?:ts|mjs)(?:$|[\s"'])/.test(cmd) &&
+    /(?:^|\s|\/)(?:node|nodejs|agy-node)(?:\.exe)?(?:\s|"|'|$)/.test(cmd)
+  ) {
     return true;
   }
   return false;
 }
 
-function queryProcessCommandLineSync(pid, execFn = execFileSync) {
+function queryProcessCommandLineSync(pid: number, execFn = execFileSync) {
   const n = Number(pid);
   if (!Number.isInteger(n) || n <= 0) return null;
   try {
@@ -318,7 +295,11 @@ function queryProcessCommandLineSync(pid, execFn = execFileSync) {
   }
 }
 
-export function isExpectedDaemonProcess(pid, lockPath = PID_FILE, { queryCmd = queryProcessCommandLineSync } = {}) {
+export function isExpectedDaemonProcess(
+  pid: number,
+  lockPath = PID_FILE,
+  { queryCmd = queryProcessCommandLineSync } = {}
+) {
   const n = Number(pid);
   if (!Number.isInteger(n) || n <= 0 || !isPidAlive(n)) return false;
   const cmd = queryCmd(n);
@@ -331,7 +312,7 @@ export function isExpectedDaemonProcess(pid, lockPath = PID_FILE, { queryCmd = q
   return isLanternDaemonCommandLine(cmd);
 }
 
-export async function waitForProcessExit(pid, timeoutMs = 4000, pollMs = 50) {
+export async function waitForProcessExit(pid: number, timeoutMs = 4000, pollMs = 50) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!isPidAlive(pid)) return true;

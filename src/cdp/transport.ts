@@ -1,6 +1,34 @@
 // Minimal zero-dependency Chrome DevTools Protocol (CDP) WebSocket transport.
 // Only touches loopback 127.0.0.1 and strictly whitelisted Antigravity window pages.
 
+import { isRecord } from '../shared/config.ts';
+import type { RuntimeReply } from '../shared/types.ts';
+
+export interface PageTarget {
+  id: string;
+  type: 'page';
+  title?: string;
+  url: string;
+  webSocketDebuggerUrl: string;
+}
+
+interface EvaluateResult {
+  result?: { value?: unknown };
+  exceptionDetails?: { exception?: { description?: string }; text?: string };
+}
+
+interface Protocol {
+  'Page.addScriptToEvaluateOnNewDocument': [{ source: string }, { identifier: string }];
+  'Page.removeScriptToEvaluateOnNewDocument': [{ identifier: string }, void];
+  'Runtime.evaluate': [{ expression: string; returnByValue: true; awaitPromise: false }, EvaluateResult];
+}
+
+type Pending = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+};
+
 const BLOCKED_SCHEMES = [
   'devtools://',
   'data:',
@@ -14,7 +42,7 @@ const BLOCKED_SCHEMES = [
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
-export function isLoopbackDebuggerUrl(wsUrl, expectedPort = null) {
+export function isLoopbackDebuggerUrl(wsUrl: unknown, expectedPort: number | null = null) {
   try {
     const parsed = new URL(String(wsUrl || ''));
     if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return false;
@@ -26,8 +54,8 @@ export function isLoopbackDebuggerUrl(wsUrl, expectedPort = null) {
   }
 }
 
-export function isEligibleAntigravityPage(target, expectedPort = null) {
-  if (!target || target.type !== 'page' || !isLoopbackDebuggerUrl(target.webSocketDebuggerUrl, expectedPort)) return false;
+export function isEligibleAntigravityPage(target: unknown, expectedPort: number | null = null) {
+  if (!isRecord(target) || target.type !== 'page' || !isLoopbackDebuggerUrl(target.webSocketDebuggerUrl, expectedPort)) return false;
   const url = String(target.url || '').trim();
   const title = String(target.title || '').trim();
   if (!url) return false;
@@ -53,40 +81,48 @@ export function isEligibleAntigravityPage(target, expectedPort = null) {
   return false;
 }
 
-export async function listEligiblePages(port) {
+export async function listEligiblePages(port: number): Promise<PageTarget[]> {
   const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(2000),
   });
   if (!res.ok) throw new Error(`CDP /json/list HTTP ${res.status}`);
   const targets = await res.json();
-  return Array.isArray(targets) ? targets.filter((t) => isEligibleAntigravityPage(t, port)) : [];
+  if (!Array.isArray(targets)) return [];
+  return targets.filter((t: unknown): t is PageTarget =>
+    isRecord(t) && typeof t.id === 'string' && typeof t.url === 'string' &&
+    typeof t.webSocketDebuggerUrl === 'string' && (t.title == null || typeof t.title === 'string') &&
+    isEligibleAntigravityPage(t, port));
 }
 
 export class CdpSession {
-  constructor(ws) {
+  private readonly ws: WebSocket;
+  private nextId = 1;
+  private readonly pending = new Map<number, Pending>();
+  closed = false;
+  onClose: (() => void) | null = null;
+
+  constructor(ws: WebSocket) {
     this.ws = ws;
-    this.nextId = 1;
-    this.pending = new Map();
-    this.closed = false;
-    this.onClose = null;
 
     ws.addEventListener('message', (evt) => {
-      let msg;
+      let msg: unknown;
       try {
         msg = JSON.parse(String(evt.data));
       } catch {
         return;
       }
-      if (!msg.id) return;
+      if (!isRecord(msg) || typeof msg.id !== 'number') return;
       const entry = this.pending.get(msg.id);
       if (!entry) return;
       this.pending.delete(msg.id);
       clearTimeout(entry.timer);
-      if (msg.error) entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
-      else entry.resolve(msg.result);
+      if (msg.error) {
+        const message = isRecord(msg.error) && msg.error.message;
+        entry.reject(new Error(message ? String(message) : JSON.stringify(msg.error)));
+      } else entry.resolve(msg.result);
     });
 
-    const handleClose = (reason) => {
+    const handleClose = (reason: string) => {
       if (this.closed) return;
       this.closed = true;
       for (const entry of this.pending.values()) {
@@ -104,7 +140,7 @@ export class CdpSession {
     ws.addEventListener('error', () => handleClose('CDP socket error'));
   }
 
-  static connect(wsUrl, timeoutMs = 3000) {
+  static connect(wsUrl: string, timeoutMs = 3000): Promise<CdpSession> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       const timer = setTimeout(() => {
@@ -123,7 +159,9 @@ export class CdpSession {
     });
   }
 
-  send(method, params = {}, timeoutMs = 6000) {
+  send<M extends keyof Protocol>(
+    method: M, params: Protocol[M][0], timeoutMs = 6000,
+  ): Promise<Protocol[M][1]> {
     if (this.closed) return Promise.reject(new Error('CDP session closed'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -132,7 +170,8 @@ export class CdpSession {
         reject(new Error(`CDP ${method} timeout`));
       }, timeoutMs);
       timer.unref?.();
-      this.pending.set(id, { resolve, reject, timer });
+      // Match the response to the method via the request id.
+      this.pending.set(id, { resolve: value => resolve(value as Protocol[M][1]), reject, timer });
       try {
         this.ws.send(JSON.stringify({ id, method, params }));
       } catch (err) {
@@ -143,7 +182,7 @@ export class CdpSession {
     });
   }
 
-  async evaluate(expression, timeoutMs = 6000) {
+  async evaluate<T = RuntimeReply>(expression: string, timeoutMs = 6000): Promise<T> {
     const res = await this.send('Runtime.evaluate', {
       expression,
       returnByValue: true,
@@ -153,7 +192,7 @@ export class CdpSession {
       const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'Evaluation error';
       throw new Error(String(desc).slice(0, 300));
     }
-    return res?.result?.value;
+    return res?.result?.value as T;
   }
 
   close() {

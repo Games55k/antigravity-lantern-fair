@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src/runtime/**/*.ts", "sidecars/daemon/panel.ts", "preview/preview.ts"],
+  "exclude": []
+}

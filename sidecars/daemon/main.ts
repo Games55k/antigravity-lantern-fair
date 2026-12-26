@@ -4,13 +4,13 @@
 // Antigravity (ANTIGRAVITY_SIDECAR_WEB_PORT) or local dev (AG_LANTERN_UI_PORT),
 // serves the Aux Pane settings web UI in the same process.
 
-import { startWatchDaemon } from '../../src/inject.mjs';
-import { isValidPort, startPanelServer } from './panel-server.mjs';
+import { startWatchDaemon } from '../../src/inject.ts';
+import { isValidPort, startPanelServer, type PanelServer } from './panel-server.ts';
 
 const rawPort = process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.AG_LANTERN_UI_PORT || '';
 const webUiPort = isValidPort(rawPort) ? Number(rawPort) : null;
 
-let panel = null;
+let panel: PanelServer | null = null;
 const daemon = startWatchDaemon({
   managedBySidecar: true,
   replaceExisting: true,
@@ -31,7 +31,7 @@ if (webUiPort) {
     });
     console.log(`[lantern-fair] Settings panel listening on 127.0.0.1:${panel.port} (${panel.mode})`);
   } catch (err) {
-    console.error('[lantern-fair] Failed to start settings panel:', err?.message || err);
+    console.error('[lantern-fair] Failed to start settings panel:', err instanceof Error ? err.message : err);
   }
 }
 

@@ -6,9 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { decodeFields, firstField, nestedFields, fieldString } from './protobuf-lite.mjs';
+import type { Telemetry } from '../shared/types.ts';
+import { decodeFields, fieldNumber, nestedFields, fieldString } from './protobuf-lite.ts';
 
-let DatabaseSync = null;
+let DatabaseSync: typeof import('node:sqlite').DatabaseSync | null = null;
 try {
   const mod =
     (typeof process.getBuiltinModule === 'function' && process.getBuiltinModule('node:sqlite')) ||
@@ -19,9 +20,9 @@ try {
 }
 
 const DB_NAME_RE = /^[\w-]+\.db$/;
-const parseCache = new Map();
+const parseCache = new Map<string, { cacheKey: string; value: Telemetry }>();
 
-function emptyTelemetry(conversationId = '') {
+function emptyTelemetry(conversationId = ''): Telemetry {
   return { conversationId, contextPct: 0, cacheHitPct: null, maxTokens: 0, latestRequestId: '' };
 }
 
@@ -36,7 +37,7 @@ function resolveConversationsDir(env = process.env) {
   return path.join(base, 'conversations');
 }
 
-function decodeLatestGenMeta(bytes, needContext = true, needGeneration = true) {
+function decodeLatestGenMeta(bytes: Uint8Array, needContext = true, needGeneration = true) {
   const gen = decodeFields(bytes);
   const chat = nestedFields(gen, 1);
 
@@ -44,8 +45,8 @@ function decodeLatestGenMeta(bytes, needContext = true, needGeneration = true) {
   let requestId = '';
   if (needGeneration) {
     const usage = nestedFields(chat, 4);
-    const inputTokens = firstField(usage, 2, 0) || 0;
-    const cacheReadTokens = firstField(usage, 5, 0) || 0;
+    const inputTokens = fieldNumber(usage, 2);
+    const cacheReadTokens = fieldNumber(usage, 5);
     const totalInput = inputTokens + cacheReadTokens;
     cacheHitPct = totalInput > 0 ? Number(((cacheReadTokens / totalInput) * 100).toFixed(1)) : null;
 
@@ -64,8 +65,8 @@ function decodeLatestGenMeta(bytes, needContext = true, needGeneration = true) {
   if (needContext) {
     const start = nestedFields(chat, 9);
     const context = nestedFields(start, 10);
-    const usedTokens = firstField(context, 1, 0) || 0;
-    maxTokens = firstField(context, 4, 0) || 0;
+    const usedTokens = fieldNumber(context, 1);
+    maxTokens = fieldNumber(context, 4);
     contextPct =
       maxTokens > 0
         ? Math.max(0, Math.min(100, Number(((usedTokens / maxTokens) * 100).toFixed(1))))
@@ -80,8 +81,8 @@ function decodeLatestGenMeta(bytes, needContext = true, needGeneration = true) {
   };
 }
 
-function readConversationTelemetry(dbPath, conversationId) {
-  if (!isSqliteAvailable() || !dbPath) return null;
+function readConversationTelemetry(dbPath: string, conversationId: string): Telemetry | null {
+  if (!DatabaseSync || !dbPath) return null;
   let stat;
   try {
     stat = fs.statSync(dbPath);
@@ -106,7 +107,7 @@ function readConversationTelemetry(dbPath, conversationId) {
     try {
       rows = db.prepare('SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 12').all();
     } catch (err) {
-      if (/no such table/i.test(String(err?.message || ''))) {
+      if (err instanceof Error && /no such table/i.test(err.message)) {
         const empty = emptyTelemetry(conversationId);
         parseCache.set(dbPath, { cacheKey, value: empty });
         return empty;
@@ -119,6 +120,7 @@ function readConversationTelemetry(dbPath, conversationId) {
 
     for (const row of rows) {
       try {
+        if (!(row.data instanceof Uint8Array)) continue;
         const meta = decodeLatestGenMeta(row.data, latestContext === null, !latestGeneration);
         // A new generation may already have its ID but not its usage. Never
         // attribute a previous request's cache hit to the new generation.
@@ -158,7 +160,9 @@ function readConversationTelemetry(dbPath, conversationId) {
  * An explicit conversation is authoritative, even before its DB exists.
  * Only unbound callers such as --status may opt into the latest DB.
  */
-export function readActiveTelemetry({ conversationId = '', conversationsDir = resolveConversationsDir(), allowLatest = true } = {}) {
+export function readActiveTelemetry({
+  conversationId = '', conversationsDir = resolveConversationsDir(), allowLatest = true,
+} = {}): Telemetry & { available: boolean } {
   const available = isSqliteAvailable();
   const id = typeof conversationId === 'string' && /^[\w-]+$/.test(conversationId) ? conversationId : '';
   if (!available || conversationId || !allowLatest) {

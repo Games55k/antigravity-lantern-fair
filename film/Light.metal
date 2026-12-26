@@ -347,7 +347,7 @@ kernel void printFilm(texture2d<half> frame [[texture(0)]],texture2d<half> blur 
     if(t>=30. && t<37.5) {
         float2 v=uv-float2(.5,.53);
         float u=smoothstep(30.,37.5,t);
-        // Follow the feathered wipe in product.mjs. Keep contrasting ink
+        // Follow the feathered wipe in product.ts. Keep contrasting ink
         // on both sides so the title remains legible at the midpoint.
         float edge=(smoothstep(34.1,34.9,t)*2100.-1050.)/1800.;
         float local=edge-v.x/(.9375*(1.01-.097*u));

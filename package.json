@@ -1,20 +1,25 @@
 {
   "name": "antigravity-lantern-fair",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "上元灯市 · Antigravity 输入框上的四季与十二时辰。春雨过桥，夏夜流萤，秋风落叶，冬夜听雪。",
   "type": "module",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=24.12.0"
   },
   "scripts": {
-    "start": "node src/inject.mjs --watch",
-    "install:plugin": "node src/install-plugin.mjs --install",
-    "uninstall:plugin": "node src/install-plugin.mjs --uninstall",
-    "inject": "node src/inject.mjs",
-    "remove": "node src/remove.mjs",
-    "status": "node src/inject.mjs --status",
-    "preview": "node preview/serve.mjs",
-    "test": "node test/run-tests.mjs && node --test test/telemetry-binding.mjs test/lifecycle.mjs"
+    "start": "node src/inject.ts --watch",
+    "install:plugin": "node src/install-plugin.ts --install",
+    "uninstall:plugin": "node src/install-plugin.ts --uninstall",
+    "inject": "node src/inject.ts",
+    "remove": "node src/remove.ts",
+    "status": "node src/inject.ts --status",
+    "preview": "node preview/serve.ts",
+    "test": "node test/run-tests.ts && node --test test/telemetry-binding.ts test/lifecycle.ts test/distribution.ts",
+    "build": "node scripts/build.ts",
+    "build:check": "node scripts/build.ts --check",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json && tsc -p tsconfig.tools.json",
+    "test:browser": "node test/browser.ts && node --test test/browser-cdp.ts",
+    "check": "npm run typecheck && npm run build:check && npm test"
   },
   "keywords": [
     "antigravity",
@@ -32,5 +37,11 @@
   "bugs": {
     "url": "https://github.com/Games55k/antigravity-lantern-fair/issues"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "playwright": "1.62.1",
+    "typescript": "5.9.3"
+  }
 }

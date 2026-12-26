@@ -13,7 +13,7 @@ REPO_TAR_URL="https://github.com/Games55k/antigravity-lantern-fair/archive/refs/
 
 is_valid_node() {
   [ -x "$1" ] || return 1
-  ok=$("$1" -p "const [maj,min]=process.versions.node.split('.').map(Number); maj>22||(maj===22&&min>=13)" 2>/dev/null || true)
+  ok=$("$1" -p "const [maj,min]=process.versions.node.split('.').map(Number); maj>24||(maj===24&&min>=12)" 2>/dev/null || true)
   [ "$ok" = "true" ]
 }
 
@@ -42,7 +42,7 @@ find_node_runtime() {
 
 RUNTIME=$(find_node_runtime || true)
 if [ -z "$RUNTIME" ]; then
-  printf '%s\n' "[lantern-fair] Node.js >= 22.13 or Antigravity bundled agy-node not found. Please install Node.js 22.13+ or launch Antigravity first." >&2
+  printf '%s\n' "[lantern-fair] Node.js >= 24.12.0 required. Neither system node nor bundled agy-node meets this requirement." >&2
   exit 1
 fi
 
@@ -60,12 +60,12 @@ cleanup() {
 trap cleanup EXIT
 
 ROOT_DIR="$SCRIPT_DIR"
-if [ -z "$ROOT_DIR" ] || [ ! -f "$ROOT_DIR/src/install-plugin.mjs" ]; then
+if [ -z "$ROOT_DIR" ] || [ ! -f "$ROOT_DIR/src/install-plugin.ts" ]; then
   TMP_DIR=$(mktemp -d)
   printf '%s\n' "[lantern-fair] Downloading latest archive from GitHub..."
   curl -fsSL "$REPO_TAR_URL" | tar -xz -C "$TMP_DIR"
   ROOT_DIR=$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)
-  if [ -z "$ROOT_DIR" ] || [ ! -f "$ROOT_DIR/src/install-plugin.mjs" ]; then
+  if [ -z "$ROOT_DIR" ] || [ ! -f "$ROOT_DIR/src/install-plugin.ts" ]; then
     printf '%s\n' "[lantern-fair] Failed to extract repository archive." >&2
     exit 1
   fi
@@ -74,18 +74,18 @@ fi
 case "${1:-install}" in
   --uninstall|uninstall)
     shift || true
-    "$RUNTIME" "$ROOT_DIR/src/install-plugin.mjs" --uninstall "$@"
+    "$RUNTIME" "$ROOT_DIR/src/install-plugin.ts" --uninstall "$@"
     ;;
   --status|status)
-    "$RUNTIME" "$ROOT_DIR/src/install-plugin.mjs" --status
+    "$RUNTIME" "$ROOT_DIR/src/install-plugin.ts" --status
     ;;
   --once|once)
-    "$RUNTIME" "$ROOT_DIR/src/inject.mjs"
+    "$RUNTIME" "$ROOT_DIR/src/inject.ts"
     ;;
   --help|-h)
-    "$RUNTIME" "$ROOT_DIR/src/install-plugin.mjs" --help
+    "$RUNTIME" "$ROOT_DIR/src/install-plugin.ts" --help
     ;;
   *)
-    "$RUNTIME" "$ROOT_DIR/src/install-plugin.mjs" --install "$@"
+    "$RUNTIME" "$ROOT_DIR/src/install-plugin.ts" --install "$@"
     ;;
 esac

@@ -7,7 +7,7 @@ case ${1:-all} in
     all)
         uv run --no-project --python 3.11 --with bpy==4.5.3 python -B film/scene.py
         uv run film/score.py
-        node film/product.mjs
+        node film/product.ts
         ;;
     movie|frames) ;;
     *) echo 'Usage: bash film/render.sh [all|movie|frames 39 421 …]' >&2; exit 2 ;;

@@ -1,6 +1,6 @@
 {
   "command": "node",
-  "args": ["main.mjs"],
+  "args": ["main.ts"],
   "restart_policy": "always",
   "display_name": "上元灯市 · Lantern Fair",
   "description": "Offline Lantern Festival composer skin, warm light-mode parchment backdrop, and live settings panel for Antigravity.",

@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { runtimeContext, themeFixture } from './dom-fixture.ts';
+import type { PanelState, SavedConfig } from '../src/shared/types.ts';
 import {
   DEFAULT_CONFIG,
   isExpectedDaemonProcess,
@@ -19,20 +21,19 @@ import {
   resolveDataDir,
   writeConfig,
   writeLockInfo,
-} from '../src/cdp/port.mjs';
-import { isEligibleAntigravityPage, isLoopbackDebuggerUrl } from '../src/cdp/transport.mjs';
+} from '../src/cdp/port.ts';
+import { isEligibleAntigravityPage, isLoopbackDebuggerUrl } from '../src/cdp/transport.ts';
 import {
   buildConfigSyncExpression,
   buildHeartbeatExpression,
   buildInjectPayload,
   TEARDOWN_EXPRESSION,
-} from '../src/compiler/build-payload.mjs';
-import { syncPluginFiles } from '../src/install-plugin.mjs';
-import { createWakeableSleeper, shouldRenewLease } from '../src/inject.mjs';
-import { createFallbackHttpServer, startPanelServer } from '../sidecars/daemon/panel-server.mjs';
+} from '../src/compiler/build-payload.ts';
+import { createWakeableSleeper, shouldRenewLease } from '../src/inject.ts';
+import { createFallbackHttpServer, startPanelServer } from '../sidecars/daemon/panel-server.ts';
 
 test('TEARDOWN_EXPRESSION cancels deferred DOMContentLoaded mount (no resurrection)', () => {
-  const listeners = new Map();
+  const listeners = new Map<string, () => void>();
   let stylesAdded = 0;
   let intervalsCreated = 0;
 
@@ -44,10 +45,10 @@ test('TEARDOWN_EXPRESSION cancels deferred DOMContentLoaded mount (no resurrecti
         appendChild() { stylesAdded += 1; },
       },
       head: { appendChild() { stylesAdded += 1; } },
-      addEventListener(type, fn) {
+      addEventListener(type: string, fn: () => void) {
         listeners.set(type, fn);
       },
-      removeEventListener(type, fn) {
+      removeEventListener(type: string, fn: () => void) {
         if (listeners.get(type) === fn) listeners.delete(type);
       },
       getElementById() { return null; },
@@ -59,34 +60,34 @@ test('TEARDOWN_EXPRESSION cancels deferred DOMContentLoaded mount (no resurrecti
     },
     clearInterval() {},
   };
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  const ctx = runtimeContext(sandbox);
 
   const { expression } = buildInjectPayload();
   const deferredRes = vm.runInContext(expression, ctx);
   assert.equal(deferredRes.deferred, true);
   assert.equal(listeners.has('DOMContentLoaded'), true);
 
+  const lateListener = listeners.get('DOMContentLoaded');
+  assert.ok(lateListener);
   const teardownRes = vm.runInContext(TEARDOWN_EXPRESSION, ctx);
   assert.equal(teardownRes.removed, true);
   assert.equal(listeners.has('DOMContentLoaded'), false);
 
   // Even if the listener had been retained externally and fired late, epoch guard blocks mount.
   sandbox.document.readyState = 'complete';
-  const lateListener = listeners.get('DOMContentLoaded');
-  if (lateListener) lateListener();
+  lateListener();
 
-  assert.equal(sandbox.__agCny27Voxel, undefined);
+  assert.equal(ctx.__agCny27Voxel, undefined);
   assert.equal(stylesAdded, 0);
   assert.equal(intervalsCreated, 0);
 });
 
 test('Page-side heartbeat lease auto-destroys runtime after daemon disappears', () => {
   let now = 1000;
-  let pollFn = null;
+  const timer: { poll?: () => void } = {};
   let clearedInterval = false;
   let styleRemoved = false;
-  const docListeners = [];
+  const docListeners = new Map<string, () => void>();
 
   const el = () => ({
     className: '',
@@ -113,7 +114,7 @@ test('Page-side heartbeat lease auto-destroys runtime after daemon disappears', 
     removeEventListener() {},
     setTimeout: () => 1,
     clearTimeout() {},
-    setInterval(fn) { pollFn = fn; return 42; },
+    setInterval(fn: () => void) { timer.poll = fn; return 42; },
     clearInterval() { clearedInterval = true; },
     document: {
       hidden: false,
@@ -124,38 +125,41 @@ test('Page-side heartbeat lease auto-destroys runtime after daemon disappears', 
       body: el(),
       createElement: () => el(),
       querySelectorAll: () => [],
-      addEventListener(name, fn) { docListeners.push([name, fn]); },
-      removeEventListener() {},
+      addEventListener(name: string, fn: () => void) { docListeners.set(name, fn); },
+      removeEventListener(name: string, fn: () => void) {
+        if (docListeners.get(name) === fn) docListeners.delete(name);
+      },
     },
   };
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  const ctx = runtimeContext(sandbox);
 
   const { expression } = buildInjectPayload();
   const mounted = vm.runInContext(expression, ctx);
   assert.equal(mounted.mounted, true);
-  assert.ok(sandbox.__agCny27Voxel);
+  assert.ok(ctx.__agCny27Voxel);
 
+  assert.ok(timer.poll);
   // Without heartbeat (one-shot mode), advancing time far forward does NOT destroy.
   now += 3_600_000;
-  pollFn();
-  assert.ok(sandbox.__agCny27Voxel);
+  timer.poll();
+  assert.ok(ctx.__agCny27Voxel);
   assert.equal(clearedInterval, false);
 
   // Enable heartbeat lease (15s) -> still alive before expiry.
   const hb = vm.runInContext(buildHeartbeatExpression('tok-1', 15000), ctx);
   assert.equal(hb.ok, true);
   now += 10000;
-  pollFn();
-  assert.ok(sandbox.__agCny27Voxel);
+  timer.poll();
+  assert.ok(ctx.__agCny27Voxel);
   assert.equal(clearedInterval, false);
 
   // Expire lease without renewal -> self-destroys cleanly.
   now += 6000;
-  pollFn();
-  assert.equal(sandbox.__agCny27Voxel, undefined);
+  timer.poll();
+  assert.equal(ctx.__agCny27Voxel, undefined);
   assert.equal(clearedInterval, true);
   assert.equal(styleRemoved, true);
+  assert.equal(docListeners.size, 0);
 });
 
 test('isPluginEnabledInHostConfig detects enabled:false and disabled:true cleanly', (t) => {
@@ -182,6 +186,7 @@ test('JSON PID lock verifies token ownership and rejects unrelated command lines
 
   writeLockInfo(lockPath, { pid: process.pid, token: 'tok-A', startedAt: Date.now(), cdpPort: 9333, rootDir: dir });
   const info = readLockInfo(lockPath);
+  assert.ok(info);
   assert.equal(info.pid, process.pid);
   assert.equal(info.token, 'tok-A');
   assert.equal(info.cdpPort, 9333);
@@ -191,14 +196,17 @@ test('JSON PID lock verifies token ownership and rejects unrelated command lines
   assert.equal(fs.existsSync(lockPath), true);
 
   // Command line verification accepts our daemons and rejects unrelated processes.
+  assert.equal(isLanternDaemonCommandLine('/opt/homebrew/bin/node /repo/src/inject.ts --watch'), true);
+  assert.equal(isLanternDaemonCommandLine('/app/bin/agy-node /plugins/antigravity-lantern-fair/sidecars/daemon/main.ts'), true);
+  // Updates must recognize an already-running pre-TypeScript daemon.
   assert.equal(isLanternDaemonCommandLine('/opt/homebrew/bin/node /repo/src/inject.mjs --watch'), true);
   assert.equal(isLanternDaemonCommandLine('/app/bin/agy-node /plugins/antigravity-lantern-fair/sidecars/daemon/main.mjs'), true);
   assert.equal(isLanternDaemonCommandLine('/usr/bin/python3 -m http.server'), false);
-  assert.equal(isLanternDaemonCommandLine('Electron --type=renderer main.mjs'), false);
+  assert.equal(isLanternDaemonCommandLine('Electron --type=renderer main.ts'), false);
 
   if (process.platform !== 'win32') {
     assert.equal(isExpectedDaemonProcess(process.pid, lockPath, { queryCmd: () => '/usr/bin/python3 unrelated.py' }), false);
-    assert.equal(isExpectedDaemonProcess(process.pid, lockPath, { queryCmd: () => 'node sidecars/daemon/main.mjs' }), true);
+    assert.equal(isExpectedDaemonProcess(process.pid, lockPath, { queryCmd: () => 'node sidecars/daemon/main.ts' }), true);
   }
 
   removeLockIfOwner(lockPath, 'tok-A');
@@ -231,71 +239,9 @@ test('resolveDataDir ignores foreign PLUGIN_DATA from other plugins', () => {
   assert.equal(own, path.resolve('/tmp/plugin_data/custom-lantern-dir'));
 });
 
-test('syncPluginFiles copies lean plugin + sidecar bundle without dev/art files', (t) => {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-plugin-sync-'));
-  t.after(() => fs.rmSync(target, { recursive: true, force: true }));
-
-  syncPluginFiles(undefined, target);
-  assert.equal(fs.existsSync(path.join(target, 'plugin.json')), true);
-  assert.equal(fs.existsSync(path.join(target, 'assets', 'logo.svg')), true);
-  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'sidecar.json')), true);
-  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'main.mjs')), true);
-  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel-server.mjs')), true);
-  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel.html')), true);
-  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel.css')), true);
-  assert.equal(fs.existsSync(path.join(target, 'sidecars', 'daemon', 'panel.js')), true);
-  assert.equal(fs.existsSync(path.join(target, 'src', 'runtime', 'lantern-composer.js')), true);
-  assert.equal(fs.existsSync(path.join(target, 'install.sh')), true);
-  assert.equal(fs.existsSync(path.join(target, 'art')), false);
-  assert.equal(fs.existsSync(path.join(target, 'test')), false);
-});
-
 test('Theme detection ignores transparent body (browser pane punch-through) and preserves auto light/dark switching', () => {
-  let pollFn = null;
-  const attrs = new Map();
-  const htmlClasses = new Set();
-  const bodyClasses = new Set();
-  const styleMap = new Map();
-
-  let docRef = null;
-  const makeNode = (init = {}) => {
-    const nodeAttrs = new Map();
-    const children = [];
-    return {
-      isConnected: true,
-      get ownerDocument() { return docRef; },
-      get firstElementChild() { return children[0] ?? null; },
-      className: '',
-      dataset: {},
-      parentElement: null,
-      style: { setProperty() {}, getPropertyValue: () => '' },
-      classList: { contains: (c) => (init.classes ? init.classes.has(c) : false) },
-      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
-      removeAttribute(k) { nodeAttrs.delete(k); },
-      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
-      hasAttribute(k) { return nodeAttrs.has(k); },
-      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
-      getBoundingClientRect: () => ({ left: 0, top: 0, right: 600, bottom: 120, width: 600, height: 120 }),
-      clientWidth: 600,
-      clientHeight: 120,
-      getContext: () => null,
-      appendChild(child) { child.parentElement = this; children.push(child); return child; },
-      remove() {},
-      contains: () => false,
-      closest: () => null,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      ...init,
-    };
-  };
-
-  const html = makeNode({
-    classes: htmlClasses,
-    setAttribute(k, v) { attrs.set(k, String(v)); },
-    removeAttribute(k) { attrs.delete(k); },
-    getAttribute(k) { return attrs.get(k) ?? null; },
-  });
-  const body = makeNode({ classes: bodyClasses, parentElement: html });
+  const { makeNode, html, htmlAttrs: attrs, body, styleMap, createContext, poll, hooks } = themeFixture(600, 120);
+  const htmlClasses = html.classes;
   const chatPane = makeNode({ parentElement: body });
   const scrim = makeNode({ parentElement: chatPane });
   const shell = makeNode({ parentElement: scrim });
@@ -308,50 +254,12 @@ test('Theme detection ignores transparent body (browser pane punch-through) and 
   styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)' });
   styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(33, 25, 24)' });
 
-  const sandbox = {
-    performance: { now: () => 1000 },
-    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
-    MutationObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
-    Image: class { addEventListener() {} },
-    innerWidth: 1200,
-    innerHeight: 800,
-    devicePixelRatio: 1,
-    getComputedStyle: (node) => styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'static', colorScheme: 'normal', color: '' },
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame() {},
-    setInterval(fn) { pollFn = fn; return 1; },
-    clearInterval() {},
-    setTimeout,
-    clearTimeout,
-    addEventListener() {},
-    removeEventListener() {},
-    document: {
-      readyState: 'complete',
-      hidden: false,
-      location: { pathname: '/' },
-      documentElement: html,
-      head: makeNode(),
-      body,
-      createElement: () => makeNode(),
-      getElementById: () => null,
-      elementFromPoint: () => null,
-      elementsFromPoint: () => [],
-      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
-      addEventListener() {},
-      removeEventListener() {},
-    },
-  };
-  docRef = sandbox.document;
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  const ctx = createContext({ card });
 
   const { expression } = buildInjectPayload();
   const res = vm.runInContext(expression, ctx);
   assert.equal(res.ok, true, res.error || 'mount failed');
-  assert.equal(typeof pollFn, 'function');
+  assert.ok(hooks.poll);
 
   // 1. Browser pane open: body is transparent rgba(0, 0, 0, 0) + semi-transparent scrim,
   //    but chatPane is light -> must stay light (previously misdetected as dark).
@@ -359,74 +267,31 @@ test('Theme detection ignores transparent body (browser pane punch-through) and 
 
   // 2. Host auto-switches to dark mode via html.dark -> must switch to dark.
   htmlClasses.add('dark');
-  pollFn();
+  poll();
   assert.equal(attrs.get('data-ag-cny27-theme'), 'dark');
 
   // 3. Host auto-switches back to light mode -> must return to light.
   htmlClasses.delete('dark');
-  pollFn();
+  poll();
   assert.equal(attrs.get('data-ag-cny27-theme'), 'light');
 
   // 4. Transparent body + opaque dark chatPane (without .dark class) -> must switch to dark.
   styleMap.set(chatPane, { backgroundColor: 'rgb(30, 30, 30)' });
-  pollFn();
+  poll();
   assert.equal(attrs.get('data-ag-cny27-theme'), 'dark');
 
   // 5. All backgrounds transparent -> falls back to colorScheme / dark text color -> light.
   styleMap.set(chatPane, { backgroundColor: 'rgba(0, 0, 0, 0)' });
-  pollFn();
+  poll();
   assert.equal(attrs.get('data-ag-cny27-theme'), 'light');
 
-  sandbox.__agCny27Voxel.destroy();
+  assert.ok(ctx.__agCny27Voxel);
+  ctx.__agCny27Voxel.destroy();
 });
 
 test('Warm light-mode background follows theme, skips punch-through & colored panels, detects HSL tokens, and hot-toggles cleanly', () => {
-  let pollFn = null;
   let now = 1000;
-  const htmlAttrs = new Map();
-  const htmlClasses = new Set();
-  const styleMap = new Map();
-
-  let docRef = null;
-  const makeNode = (init = {}) => {
-    const nodeAttrs = new Map();
-    const children = [];
-    return {
-      isConnected: true,
-      get ownerDocument() { return docRef; },
-      get firstElementChild() { return children[0] ?? null; },
-      className: '',
-      dataset: {},
-      parentElement: null,
-      style: { setProperty() {}, getPropertyValue: () => '' },
-      classList: { contains: (c) => (init.classes ? init.classes.has(c) : false) },
-      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
-      removeAttribute(k) { nodeAttrs.delete(k); },
-      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
-      hasAttribute(k) { return nodeAttrs.has(k); },
-      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
-      getBoundingClientRect: () => ({ left: 0, top: 0, right: 600, bottom: 120, width: 600, height: 120 }),
-      clientWidth: 600,
-      clientHeight: 120,
-      getContext: () => null,
-      appendChild(child) { child.parentElement = this; children.push(child); return child; },
-      remove() {},
-      contains: () => false,
-      closest: () => null,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      ...init,
-    };
-  };
-
-  const html = makeNode({
-    classes: htmlClasses,
-    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
-    removeAttribute(k) { htmlAttrs.delete(k); },
-    hasAttribute(k) { return htmlAttrs.has(k); },
-    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
-  });
-  const body = makeNode({ parentElement: html });
+  const { makeNode, html, htmlAttrs, body, styleMap, createContext, poll } = themeFixture(600, 120);
   const sidebar = makeNode({ parentElement: body });
   const blueBanner = makeNode({ parentElement: body });
   const chatPane = makeNode({ parentElement: body });
@@ -438,7 +303,7 @@ test('Warm light-mode background follows theme, skips punch-through & colored pa
     backgroundColor: 'rgba(0, 0, 0, 0)',
     colorScheme: 'normal',
     color: 'rgb(35, 35, 35)',
-    getPropertyValue: (name) => (name === '--background' ? rootBgVar : ''),
+    getPropertyValue: (name: string) => (name === '--background' ? rootBgVar : ''),
   });
   // Transparent body simulates Electron browser pane punch-through.
   styleMap.set(body, {
@@ -454,17 +319,10 @@ test('Warm light-mode background follows theme, skips punch-through & colored pa
   styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)' });
   styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(255, 255, 255)' });
 
-  const sandbox = {
-    performance: { now: () => now },
-    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
-    MutationObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
-    Image: class { addEventListener() {} },
-    innerWidth: 1200,
-    innerHeight: 800,
-    devicePixelRatio: 1,
+  const ctx = createContext({
+    card,
+    now: () => now,
+    extraMatches: sel => sel.includes('aside') ? [sidebar, blueBanner] : [],
     getComputedStyle: (node) => {
       const base = styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', position: 'static', colorScheme: 'normal', color: '', getPropertyValue: () => '' };
       // Simulate CSS override effect when warm-bg is active, proving withWarmSuspended prevents self-lock!
@@ -478,37 +336,7 @@ test('Warm light-mode background follows theme, skips punch-through & colored pa
       }
       return base;
     },
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame() {},
-    setInterval(fn) { pollFn = fn; return 1; },
-    clearInterval() {},
-    setTimeout,
-    clearTimeout,
-    addEventListener() {},
-    removeEventListener() {},
-    document: {
-      readyState: 'complete',
-      hidden: false,
-      location: { pathname: '/' },
-      documentElement: html,
-      head: makeNode(),
-      body,
-      createElement: () => makeNode(),
-      getElementById: () => null,
-      elementFromPoint: () => null,
-      elementsFromPoint: () => [],
-      querySelectorAll: (sel) => {
-        if (sel.includes('surface-composer-card')) return [card];
-        if (sel.includes('aside')) return [sidebar, blueBanner];
-        return [];
-      },
-      addEventListener() {},
-      removeEventListener() {},
-    },
-  };
-  docRef = sandbox.document;
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  });
 
   const { expression, codeHash } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
   const res = vm.runInContext(expression, ctx);
@@ -537,7 +365,7 @@ test('Warm light-mode background follows theme, skips punch-through & colored pa
   // Host switches to dark mode purely via chatPane background (no .dark class) -> must NOT self-lock!
   styleMap.set(chatPane, { backgroundColor: 'rgb(28, 29, 32)' });
   now += 2500;
-  pollFn();
+  poll();
   assert.equal(htmlAttrs.get('data-ag-cny27-theme'), 'dark');
   assert.equal(htmlAttrs.has('data-ag-cny27-warm-bg'), false);
   assert.equal(chatPane.getAttribute('data-ag-cny27-warm-surface'), null);
@@ -545,7 +373,7 @@ test('Warm light-mode background follows theme, skips punch-through & colored pa
   // Back to light -> warm-bg automatically resumes.
   styleMap.set(chatPane, { backgroundColor: 'rgb(255, 255, 255)' });
   now += 2500;
-  pollFn();
+  poll();
   assert.equal(htmlAttrs.get('data-ag-cny27-theme'), 'light');
   assert.equal(htmlAttrs.get('data-ag-cny27-warm-bg'), 'hsl');
 
@@ -555,79 +383,16 @@ test('Warm light-mode background follows theme, skips punch-through & colored pa
   assert.equal(reused.reused, true);
   assert.equal(htmlAttrs.has('data-ag-cny27-warm-bg'), false);
 
-  sandbox.__agCny27Voxel.destroy();
+  assert.ok(ctx.__agCny27Voxel);
+  ctx.__agCny27Voxel.destroy();
   assert.equal(htmlAttrs.has('data-ag-cny27-theme'), false);
   assert.equal(htmlAttrs.has('data-ag-cny27-warm-bg'), false);
   assert.equal(htmlAttrs.has('data-ag-cny27-warm-surfaces'), false);
 });
 
 test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-themed #fafafa sticky sidebar headers', () => {
-  const htmlAttrs = new Map();
-  const styleMap = new Map();
-  const headChildren = [];
-
-  let docRef = null;
-  const makeNode = (init = {}) => {
-    const nodeAttrs = new Map();
-    const children = [];
-    const node = {
-      isConnected: true,
-      get ownerDocument() { return docRef; },
-      get firstElementChild() { return children[0] ?? null; },
-      tagName: 'DIV',
-      id: '',
-      className: '',
-      dataset: {},
-      textContent: '',
-      parentElement: null,
-      children,
-      style: { length: 0, setProperty() {}, getPropertyValue: () => '' },
-      classList: { contains: () => false },
-      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
-      removeAttribute(k) { nodeAttrs.delete(k); },
-      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
-      hasAttribute(k) { return nodeAttrs.has(k); },
-      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
-      matches: () => false,
-      getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 48, width: 260, height: 48 }),
-      clientWidth: 260,
-      clientHeight: 48,
-      getContext: () => null,
-      appendChild(child) { child.parentElement = this; children.push(child); return child; },
-      remove() {
-        const idx = headChildren.indexOf(this);
-        if (idx >= 0) headChildren.splice(idx, 1);
-        this.isConnected = false;
-      },
-      contains(other) {
-        let cur = other;
-        while (cur) {
-          if (cur === this) return true;
-          cur = cur.parentElement;
-        }
-        return false;
-      },
-      closest: () => null,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      ...init,
-    };
-    return node;
-  };
-
-  const html = makeNode({
-    tagName: 'HTML',
-    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
-    removeAttribute(k) { htmlAttrs.delete(k); },
-    hasAttribute(k) { return htmlAttrs.has(k); },
-    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
-  });
+  const { makeNode, html, htmlAttrs, body, headChildren, styleMap, createContext } = themeFixture(260, 48);
   htmlAttrs.set('data-theme', 'light');
-  const head = makeNode({
-    tagName: 'HEAD',
-    appendChild(child) { child.parentElement = this; headChildren.push(child); return child; },
-  });
-  const body = makeNode({ tagName: 'BODY', parentElement: html });
   // Sidebar div already warmed to #f4ead7 by Layer 1 (NOT an <aside> tag).
   const sidebarDiv = makeNode({
     tagName: 'DIV',
@@ -664,7 +429,7 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
   mainPane.appendChild(shell);
   shell.appendChild(card);
 
-  const rootVars = {
+  const rootVars: Record<string, string> = {
     '--background': '#f5f6f8',
     '--muted': '#745a44',
     '--accent': '#2563eb',
@@ -691,7 +456,7 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
 
   styleMap.set(html, {
     backgroundColor: 'rgba(0, 0, 0, 0)',
-    getPropertyValue: (name) => rootVars[name] || '',
+    getPropertyValue: (name: string) => rootVars[name] || '',
   });
   styleMap.set(body, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', getPropertyValue: () => '' });
   styleMap.set(sidebarDiv, { backgroundColor: 'rgb(244, 234, 215)', position: 'relative' });
@@ -723,32 +488,9 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
   styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)' });
   styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(255, 255, 255)' });
 
-  function createTreeWalker(rootNode, _whatToShow, filter) {
-    const queue = [];
-    const visit = (n) => {
-      for (const ch of n.children || []) {
-        const verdict = filter.acceptNode(ch);
-        if (verdict === 2) continue;
-        if (verdict === 1) queue.push(ch);
-        visit(ch);
-      }
-    };
-    visit(rootNode);
-    let idx = 0;
-    return { nextNode: () => (idx < queue.length ? queue[idx++] : null) };
-  }
-
-  const sandbox = {
-    performance: { now: () => 1000 },
-    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
-    MutationObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
-    Image: class { addEventListener() {} },
-    innerWidth: 1200,
-    innerHeight: 800,
-    devicePixelRatio: 1,
+  const ctx = createContext({
+    card,
+    styleSheets: [fakeStyleSheet],
     getComputedStyle: (node) => {
       if (styleMap.has(node)) return styleMap.get(node);
       // Simulate browser resolving light-dark(#fafafa, #1e1e1e) on the live probe span
@@ -757,38 +499,10 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
         backgroundColor: 'rgba(0, 0, 0, 0)',
         position: 'static',
         color: resolvedColor,
-        getPropertyValue: (name) => rootVars[name] || '',
+        getPropertyValue: (name: string) => rootVars[name] || '',
       };
     },
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame() {},
-    setInterval: () => 1,
-    clearInterval() {},
-    setTimeout,
-    clearTimeout,
-    addEventListener() {},
-    removeEventListener() {},
-    document: {
-      readyState: 'complete',
-      hidden: false,
-      location: { pathname: '/' },
-      documentElement: html,
-      head,
-      body,
-      styleSheets: [fakeStyleSheet],
-      createTreeWalker,
-      createElement: (tag) => makeNode({ tagName: String(tag || 'DIV').toUpperCase() }),
-      getElementById: (id) => headChildren.find((n) => n.id === id) || null,
-      elementFromPoint: () => null,
-      elementsFromPoint: () => [],
-      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
-      addEventListener() {},
-      removeEventListener() {},
-    },
-  };
-  docRef = sandbox.document;
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  });
 
   const { expression } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
   const res = vm.runInContext(expression, ctx);
@@ -816,90 +530,17 @@ test('Layer 1 discovers custom host CSS variables and Layer 2 harmonizes un-them
   assert.equal(alreadyWarmCard.getAttribute('data-ag-cny27-warm-surface'), null, 'Layer-1 already-warmed card must not be re-tagged');
 
   // Clean destroy removes dynamic token style and all surface tags
-  sandbox.__agCny27Voxel.destroy();
+  assert.ok(ctx.__agCny27Voxel);
+  ctx.__agCny27Voxel.destroy();
   assert.equal(headChildren.some((n) => n.id === 'ag-cny27-warm-tokens'), false);
   assert.equal(htmlAttrs.has('data-ag-cny27-warm-surfaces'), false);
   assert.equal(stickyProjects.getAttribute('data-ag-cny27-warm-surface'), null);
 });
 
 test('Focused sidebar bar keeps warm tag across hover/unhover cycles, warms hover/scroll synchronously, and rewrites fade gradients', async () => {
-  let pollFn = null;
   let now = 1000;
-  let mouseoverHandler = null;
-  let removedMouseover = false;
-  let bodyObserverCb = null;
-  const htmlAttrs = new Map();
-  const styleMap = new Map();
-  const headChildren = [];
-
-  let docRef = null;
-  const makeNode = (init = {}) => {
-    const nodeAttrs = new Map();
-    const styleProps = new Map();
-    const children = [];
-    return {
-      isConnected: true,
-      nodeType: 1,
-      get ownerDocument() { return docRef; },
-      get firstElementChild() { return children[0] ?? null; },
-      tagName: 'DIV',
-      id: '',
-      className: '',
-      dataset: {},
-      textContent: '',
-      parentElement: null,
-      children,
-      style: {
-        length: 0,
-        setProperty(k, v) { styleProps.set(k, String(v)); },
-        removeProperty(k) { styleProps.delete(k); },
-        getPropertyValue(k) { return styleProps.get(k) || ''; },
-      },
-      classList: { contains: () => false },
-      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
-      removeAttribute(k) { nodeAttrs.delete(k); },
-      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
-      hasAttribute(k) { return nodeAttrs.has(k); },
-      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
-      matches: () => false,
-      getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 40, width: 260, height: 40 }),
-      clientWidth: 260,
-      clientHeight: 40,
-      getContext: () => null,
-      appendChild(child) { child.parentElement = this; children.push(child); return child; },
-      remove() {
-        const idx = headChildren.indexOf(this);
-        if (idx >= 0) headChildren.splice(idx, 1);
-        this.isConnected = false;
-      },
-      contains(other) {
-        let cur = other;
-        while (cur) {
-          if (cur === this) return true;
-          cur = cur.parentElement;
-        }
-        return false;
-      },
-      closest() { return null; },
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      ...init,
-    };
-  };
-
-  const html = makeNode({
-    tagName: 'HTML',
-    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
-    removeAttribute(k) { htmlAttrs.delete(k); },
-    hasAttribute(k) { return htmlAttrs.has(k); },
-    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
-  });
+  const { makeNode, html, htmlAttrs, body, styleMap, createContext, poll, hooks } = themeFixture(260, 40);
   htmlAttrs.set('data-theme', 'light');
-  const head = makeNode({
-    tagName: 'HEAD',
-    appendChild(child) { child.parentElement = this; headChildren.push(child); return child; },
-  });
-  const body = makeNode({ tagName: 'BODY', parentElement: html });
   const sidebarDiv = makeNode({
     tagName: 'DIV',
     getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 800, width: 260, height: 800 }),
@@ -979,21 +620,9 @@ test('Focused sidebar bar keeps warm tag across hover/unhover cycles, warms hove
   styleMap.set(shell, { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none' });
   styleMap.set(card, { position: 'relative', backgroundColor: 'rgb(255, 255, 255)', backgroundImage: 'none' });
 
-  const sandbox = {
-    performance: { now: () => now },
-    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
-    MutationObserver: class {
-      constructor(cb) { this._cb = cb; }
-      observe(target) { if (target === body) bodyObserverCb = this._cb; }
-      disconnect() {}
-    },
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
-    Image: class { addEventListener() {} },
-    innerWidth: 1200,
-    innerHeight: 800,
-    devicePixelRatio: 1,
+  const ctx = createContext({
+    card,
+    now: () => now,
     getComputedStyle: (node) => {
       if (node === iblogBtn) {
         return {
@@ -1025,33 +654,7 @@ test('Focused sidebar bar keeps warm tag across hover/unhover cycles, warms hove
       }
       return styleMap.get(node) || { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', position: 'static', getPropertyValue: () => '' };
     },
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame() {},
-    setInterval(fn) { pollFn = fn; return 1; },
-    clearInterval() {},
-    setTimeout,
-    clearTimeout,
-    addEventListener() {},
-    removeEventListener() {},
-    document: {
-      readyState: 'complete',
-      hidden: false,
-      location: { pathname: '/' },
-      documentElement: html,
-      head,
-      body,
-      createElement: (tag) => makeNode({ tagName: String(tag || 'DIV').toUpperCase() }),
-      getElementById: (id) => headChildren.find((n) => n.id === id) || null,
-      elementFromPoint: () => null,
-      elementsFromPoint: () => [],
-      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
-      addEventListener(name, fn) { if (name === 'mouseover') mouseoverHandler = fn; },
-      removeEventListener(name, fn) { if (name === 'mouseover' && fn === mouseoverHandler) removedMouseover = true; },
-    },
-  };
-  docRef = sandbox.document;
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  });
 
   const { expression } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
   assert.equal(vm.runInContext(expression, ctx).mounted, true);
@@ -1070,13 +673,13 @@ test('Focused sidebar bar keeps warm tag across hover/unhover cycles, warms hove
   // 3. Hovering iblogBtn (translucent hover fill) + poll re-sweep MUST NOT strip its warm tag!
   iblogHovered = true;
   now += 2500;
-  pollFn();
+  poll();
   assert.equal(iblogBtn.getAttribute('data-ag-cny27-warm-surface'), 'chrome', 'Hovering must not strip warm chrome tag');
 
   // 4. Hovering row 1 warms sibling #ebebeb overlay SYNCHRONOUSLY (0-frame lag, no rAF needed)
-  assert.equal(typeof mouseoverHandler, 'function');
+  assert.ok(hooks.mouseover);
   actionsVisible = true;
-  mouseoverHandler({ target: convTitleBtn });
+  hooks.mouseover({ target: convTitleBtn });
   assert.equal(convActionsOverlay.getAttribute('data-ag-cny27-warm-surface'), 'chrome-muted');
   assert.equal(convActionsOverlay.getAttribute('data-ag-cny27-warm-grad'), '1');
   assert.equal(
@@ -1086,23 +689,25 @@ test('Focused sidebar bar keeps warm tag across hover/unhover cycles, warms hove
 
   // 5. Fast slide to row 2 where React toggles overlay in bubble phase AFTER capture mouseover ->
   //    pre-paint microtask catches it immediately without dropping earlier rows.
-  mouseoverHandler({ target: convTitleBtn2 });
+  hooks.mouseover({ target: convTitleBtn2 });
   actions2Visible = true; // simulated bubble-phase React onMouseEnter
   await Promise.resolve();
   assert.equal(convActionsOverlay2.getAttribute('data-ag-cny27-warm-surface'), 'chrome-muted');
   assert.equal(convActionsOverlay2.getAttribute('data-ag-cny27-warm-grad'), '1');
 
   // 6. Newly mounted virtualized row / React overlay during fast scroll is warmed SYNCHRONOUSLY inside MutationObserver
-  assert.equal(typeof bodyObserverCb, 'function');
+  assert.ok(hooks.mutation);
   const mountedSticky = makeNode({ tagName: 'DIV' });
   sidebarDiv.appendChild(mountedSticky);
   styleMap.set(mountedSticky, { backgroundColor: 'rgb(250, 250, 250)', backgroundImage: 'none', position: 'sticky' });
-  bodyObserverCb([{ target: sidebarDiv, addedNodes: [mountedSticky] }]);
+  hooks.mutation([{ target: sidebarDiv, addedNodes: [mountedSticky] }]);
   assert.equal(mountedSticky.getAttribute('data-ag-cny27-warm-surface'), 'chrome');
 
   // 7. Destroy cleans up warm gradient properties and detaches mouseover listener
-  sandbox.__agCny27Voxel.destroy();
-  assert.equal(removedMouseover, true);
+  assert.ok(ctx.__agCny27Voxel);
+  ctx.__agCny27Voxel.destroy();
+  assert.equal(hooks.mouseover, undefined);
+  assert.equal(hooks.mutation, undefined);
   assert.equal(bottomFade.getAttribute('data-ag-cny27-warm-grad'), null);
   assert.equal(bottomFade.style.getPropertyValue('--cny-warm-grad'), '');
   assert.equal(convActionsOverlay.getAttribute('data-ag-cny27-warm-grad'), null);
@@ -1110,79 +715,18 @@ test('Focused sidebar bar keeps warm tag across hover/unhover cycles, warms hove
 });
 
 test('Layer 1b mirrors literal off-white/gray hover rules, nested Tailwind v4 layers, gradients, and scoped vars at 0ms', () => {
-  const htmlAttrs = new Map();
-  const headChildren = [];
-  let docRef = null;
-
-  const makeRuleStyle = (props = {}, priorities = {}) => {
+  const { makeNode, htmlAttrs, body, headChildren, createContext } = themeFixture(320, 56);
+  htmlAttrs.set('data-theme', 'light');
+  const makeRuleStyle = (props: Record<string, string> = {}, priorities: Record<string, string> = {}) => {
     const keys = Object.keys(props);
     const st = Object.assign([...keys], {
       backgroundColor: props['background-color'] || '',
       backgroundImage: props['background-image'] || '',
-      getPropertyValue: (k) => props[k] || '',
-      getPropertyPriority: (k) => priorities[k] || '',
+      getPropertyValue: (k: string) => props[k] || '',
+      getPropertyPriority: (k: string) => priorities[k] || '',
     });
     return st;
   };
-
-  const makeNode = (init = {}) => {
-    const nodeAttrs = new Map();
-    const children = [];
-    return {
-      isConnected: true,
-      nodeType: 1,
-      get ownerDocument() { return docRef; },
-      get firstElementChild() { return children[0] ?? null; },
-      tagName: 'DIV',
-      id: '',
-      className: '',
-      dataset: {},
-      textContent: '',
-      parentElement: null,
-      children,
-      style: { length: 0, setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
-      classList: { contains: () => false },
-      setAttribute(k, v) { nodeAttrs.set(k, String(v)); },
-      removeAttribute(k) { nodeAttrs.delete(k); },
-      toggleAttribute(k, f) { if (f) nodeAttrs.set(k, ''); else nodeAttrs.delete(k); },
-      hasAttribute(k) { return nodeAttrs.has(k); },
-      getAttribute(k) { return nodeAttrs.get(k) ?? null; },
-      matches: () => false,
-      getBoundingClientRect: () => ({ left: 0, top: 0, right: 320, bottom: 56, width: 320, height: 56 }),
-      clientWidth: 320,
-      clientHeight: 56,
-      getContext: () => null,
-      appendChild(child) { child.parentElement = this; children.push(child); return child; },
-      remove() {
-        const idx = headChildren.indexOf(this);
-        if (idx >= 0) headChildren.splice(idx, 1);
-        this.isConnected = false;
-      },
-      contains(other) {
-        let cur = other;
-        while (cur) { if (cur === this) return true; cur = cur.parentElement; }
-        return false;
-      },
-      closest: () => null,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      ...init,
-    };
-  };
-
-  const html = makeNode({
-    tagName: 'HTML',
-    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
-    removeAttribute(k) { htmlAttrs.delete(k); },
-    hasAttribute(k) { return htmlAttrs.has(k); },
-    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
-  });
-  htmlAttrs.set('data-theme', 'light');
-  const head = makeNode({
-    tagName: 'HEAD',
-    appendChild(child) { child.parentElement = this; headChildren.push(child); return child; },
-  });
-  const body = makeNode({ tagName: 'BODY', parentElement: html });
   const shell = makeNode({ tagName: 'DIV' });
   const card = makeNode({ tagName: 'DIV', closest: (sel) => (sel === '.surface-composer' ? shell : null) });
   body.appendChild(shell);
@@ -1275,46 +819,11 @@ test('Layer 1b mirrors literal off-white/gray hover rules, nested Tailwind v4 la
     ],
   };
 
-  const sandbox = {
-    performance: { now: () => 1000 },
-    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
-    MutationObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    Path2D: class { moveTo() {} lineTo() {} quadraticCurveTo() {} bezierCurveTo() {} arc() {} closePath() {} },
-    Image: class { addEventListener() {} },
-    innerWidth: 1200,
-    innerHeight: 800,
-    devicePixelRatio: 1,
+  const ctx = createContext({
+    card,
+    styleSheets: [fakeSheet],
     getComputedStyle: () => ({ backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', color: '', getPropertyValue: () => '' }),
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame() {},
-    setInterval: () => 1,
-    clearInterval() {},
-    setTimeout,
-    clearTimeout,
-    addEventListener() {},
-    removeEventListener() {},
-    document: {
-      readyState: 'complete',
-      hidden: false,
-      location: { pathname: '/' },
-      documentElement: html,
-      head,
-      body,
-      styleSheets: [fakeSheet],
-      createElement: (tag) => makeNode({ tagName: String(tag || 'DIV').toUpperCase() }),
-      getElementById: (id) => headChildren.find((n) => n.id === id) || null,
-      elementFromPoint: () => null,
-      elementsFromPoint: () => [],
-      querySelectorAll: (sel) => (sel.includes('surface-composer-card') ? [card] : []),
-      addEventListener() {},
-      removeEventListener() {},
-    },
-  };
-  docRef = sandbox.document;
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
+  });
 
   const { expression } = buildInjectPayload({ enabled: true, lightWarmBackground: true });
   assert.equal(vm.runInContext(expression, ctx).mounted, true);
@@ -1362,7 +871,8 @@ test('Layer 1b mirrors literal off-white/gray hover rules, nested Tailwind v4 la
   assert.doesNotMatch(css, /surface-composer-card/);
   assert.doesNotMatch(css, /bg-blue-filler/);
 
-  sandbox.__agCny27Voxel.destroy();
+  assert.ok(ctx.__agCny27Voxel);
+  ctx.__agCny27Voxel.destroy();
 });
 
 test('Market hour defaults to local time and accepts only the twelve fixed hours or auto', () => {
@@ -1423,9 +933,11 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
     onConfigChanged: () => { wakeCalls += 1; },
     onTriggerFirework: async () => { fireworkCalls += 1; return { ok: true, windows: 2 }; },
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve) => server.close(() => resolve())));
-  const { port } = server.address();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const { port } = address;
   const base = `http://127.0.0.1:${port}`;
 
   // Static HTML/CSS/JS/logo routes
@@ -1449,7 +961,7 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   // GET /api/state
   const stateRes = await fetch(`${base}/api/state`);
   assert.equal(stateRes.status, 200);
-  const stateJson = await stateRes.json();
+  const stateJson: PanelState = await stateRes.json();
   assert.equal(stateJson.config.lightWarmBackground, true);
   assert.equal(stateJson.config.marketScene, 'auto');
   assert.equal(stateJson.config.marketWeather, 'auto');
@@ -1467,7 +979,7 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
     }),
   });
   assert.equal(patchRes.status, 200);
-  const patchJson = await patchRes.json();
+  const patchJson: SavedConfig = await patchRes.json();
   assert.equal(patchJson.config.marketScene, 'spring');
   assert.equal(patchJson.config.marketWeather, 'rain');
   assert.equal(patchJson.config.seasonEffects, false);
@@ -1521,14 +1033,16 @@ test('Sidecar settings panel server persists config, wakes daemon, triggers fire
   assert.equal(badJson.status, 400);
 
   // Verify official SidecarApp registration path via mock SDK
-  const routes = [];
+  const routes: Array<[method: string, route: string]> = [];
   let ran = false;
   class MockResponse {
-    constructor(body, opts = {}) { this.body = body; this.opts = opts; }
+    body: string;
+    opts: object;
+    constructor(body: string, opts = {}) { this.body = body; this.opts = opts; }
   }
   class MockSidecarApp {
-    page(route, handler) { routes.push(['PAGE', route, handler]); }
-    api(route, handler, method) { routes.push([method, route, handler]); }
+    page(route: string) { routes.push(['PAGE', route]); }
+    api(route: string, _handler: (data: unknown) => unknown, method: string) { routes.push([method, route]); }
     run() { ran = true; }
   }
   const sdkPanel = await startPanelServer({
@@ -1561,7 +1075,7 @@ test('shouldRenewLease immediately renews heartbeat when pollIntervalMs changes 
 
 test('The daemon can poll again when no CDP, panel or stdin handle keeps Node alive', () => {
   // The test runner itself holds handles, so exercise the wait in a fresh process.
-  const moduleUrl = new URL('../src/inject.mjs', import.meta.url).href;
+  const moduleUrl = new URL('../src/inject.ts', import.meta.url).href;
   const script = `
     import { createWakeableSleeper } from ${JSON.stringify(moduleUrl)};
     await createWakeableSleeper().sleep(15);

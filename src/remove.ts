@@ -3,7 +3,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   LEGACY_PID_FILE,
   PID_FILE,
@@ -13,17 +12,17 @@ import {
   readLockInfo,
   resolvePortFile,
   waitForProcessExit,
-} from './cdp/port.mjs';
-import { CdpSession, listEligiblePages } from './cdp/transport.mjs';
-import { TEARDOWN_EXPRESSION } from './compiler/build-payload.mjs';
+} from './cdp/port.ts';
+import { CdpSession, listEligiblePages } from './cdp/transport.ts';
+import { TEARDOWN_EXPRESSION } from './compiler/build-payload.ts';
 
 export async function removeSkinAndDaemon({ quiet = false } = {}) {
-  const log = (...args) => { if (!quiet) console.log(...args); };
-  const warn = (...args) => { if (!quiet) console.warn(...args); };
+  const log = (...args: unknown[]) => { if (!quiet) console.log(...args); };
+  const warn = (...args: unknown[]) => { if (!quiet) console.warn(...args); };
 
   let ok = true;
   let savedPort = null;
-  const stoppedPids = [];
+  const stoppedPids: number[] = [];
 
   for (const lockPath of [PID_FILE, LEGACY_PID_FILE]) {
     const lock = readLockInfo(lockPath);
@@ -34,7 +33,7 @@ export async function removeSkinAndDaemon({ quiet = false } = {}) {
       try {
         process.kill(lock.pid, 'SIGTERM');
       } catch (err) {
-        warn(`[lantern-fair] Failed to signal daemon PID ${lock.pid}:`, err.message);
+        warn(`[lantern-fair] Failed to signal daemon PID ${lock.pid}:`, err instanceof Error ? err.message : String(err));
         ok = false;
         continue;
       }
@@ -65,7 +64,7 @@ export async function removeSkinAndDaemon({ quiet = false } = {}) {
   try {
     pages = await listEligiblePages(port);
   } catch (err) {
-    warn(`[lantern-fair] Could not list Antigravity windows on CDP port ${port}:`, err.message);
+    warn(`[lantern-fair] Could not list Antigravity windows on CDP port ${port}:`, err instanceof Error ? err.message : String(err));
     return { ok: false, stoppedPids, cleanedWindows: 0, failedWindows: 1, cdpPort: port };
   }
 
@@ -88,7 +87,7 @@ export async function removeSkinAndDaemon({ quiet = false } = {}) {
     } catch (err) {
       failedWindows += 1;
       ok = false;
-      warn(`[lantern-fair] Could not clean "${page.title || page.id}":`, err.message);
+      warn(`[lantern-fair] Could not clean "${page.title || page.id}":`, err instanceof Error ? err.message : String(err));
     } finally {
       session?.close();
     }
@@ -97,16 +96,7 @@ export async function removeSkinAndDaemon({ quiet = false } = {}) {
   return { ok, stoppedPids, cleanedWindows, failedWindows, cdpPort: port };
 }
 
-function isMain() {
-  if (!process.argv[1]) return false;
-  try {
-    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-  }
-}
-
-if (isMain()) {
+if (import.meta.main) {
   const result = await removeSkinAndDaemon();
   if (!result.ok) process.exitCode = 1;
 }

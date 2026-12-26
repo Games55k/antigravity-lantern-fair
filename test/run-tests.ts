@@ -3,20 +3,20 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT_DIR, readConfig } from '../src/cdp/port.mjs';
-import { isEligibleAntigravityPage } from '../src/cdp/transport.mjs';
-import { decodeFields, firstField, fieldString } from '../src/telemetry/protobuf-lite.mjs';
-import { readActiveTelemetry, isSqliteAvailable } from '../src/telemetry/context-reader.mjs';
+import { DEFAULT_CONFIG, ROOT_DIR, readConfig } from '../src/cdp/port.ts';
+import { isEligibleAntigravityPage } from '../src/cdp/transport.ts';
+import { decodeFields, firstField, fieldString } from '../src/telemetry/protobuf-lite.ts';
+import { readActiveTelemetry, isSqliteAvailable } from '../src/telemetry/context-reader.ts';
 import {
   buildConfigSyncExpression,
   buildInjectPayload,
   buildTelemetryPushExpression,
   LAUNCH_FIREWORK_EXPRESSION,
   TEARDOWN_EXPRESSION,
-} from '../src/compiler/build-payload.mjs';
+} from '../src/compiler/build-payload.ts';
 
 let passed = 0;
-function test(name, fn) {
+function test(name: string, fn: () => void) {
   fn();
   passed += 1;
   console.log(`  PASS  ${name}`);
@@ -43,7 +43,7 @@ test('Protobuf wire decoder decodes varint and string fields cleanly', () => {
 });
 
 test('Read-only SQLite telemetry reader executes safely without throwing', () => {
-  const data = readActiveTelemetry();
+  const data = readActiveTelemetry({ allowLatest: false });
   assert.equal(typeof data.contextPct, 'number');
   assert.ok(data.contextPct >= 0 && data.contextPct <= 100);
   if (isSqliteAvailable()) {
@@ -52,7 +52,9 @@ test('Read-only SQLite telemetry reader executes safely without throwing', () =>
 });
 
 test('Bundle compiler produces valid zero-syntax-error CDP eval expressions', () => {
-  const cfg = readConfig();
+  const example = path.join(ROOT_DIR, 'config.example.json');
+  const cfg = readConfig(example);
+  assert.deepEqual(JSON.parse(fs.readFileSync(example, 'utf8')), DEFAULT_CONFIG);
   assert.equal(cfg.lightWarmBackground, true);
   const { expression, codeHash, assetHash } = buildInjectPayload(cfg, { contextPct: 45 });
   assert.ok(codeHash.length === 16);
@@ -94,13 +96,15 @@ test('The paintings, street, walking cycles and garland are embedded offline', (
   assert.ok(lane[20] & 0x10);
   assert.equal(lane.readUIntLE(24, 3) + 1, 192 * 4);
   assert.equal(lane.readUIntLE(27, 3) + 1, 56 * 4);
-  for (const [file, width, height] of [
+  type Atlas = [name: string, width: number, height: number];
+  const atlases: Atlas[] = [
     ['season-props', 128, 32], ['shoppers-winter', 448, 192],
-    ...['spring','summer','autumn','winter'].flatMap(key =>
+    ...['spring','summer','autumn','winter'].flatMap<Atlas>(key =>
       [[`market-rim-${key}`, 512, 56], [`stalls-${key}`, 192, 80]]),
     ['stalls', 192, 80], ['vendors', 288, 84], ['shoppers', 448, 192],
     ['neighbors', 16*28, 7*32], ['ram-poses', 16*40, 4*32]
-  ]) {
+  ];
+  for (const [file, width, height] of atlases) {
     const atlas = fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', file + '.webp'));
     assert.ok(atlas[20] & 0x10, file + ' must have a transparent background');
     assert.equal(atlas.readUIntLE(24, 3) + 1, width*4);
