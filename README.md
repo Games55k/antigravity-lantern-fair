@@ -20,6 +20,8 @@
 
 **[▶ 播放《上元灯市》](https://cdn.jsdelivr.net/gh/Games55k/antigravity-lantern-fair@main/film/lantern-fair-share.mp4)** · 40 秒 · 原创配乐《桥上月》 · [MP4 文件](film/lantern-fair-share.mp4)
 
+**[🏮 在线体验上元灯市](https://games55k.github.io/antigravity-lantern-fair/)** · 无需安装 · [春雨初市](https://games55k.github.io/antigravity-lantern-fair/?scene=spring&weather=rain&hour=mao) · [夏夜流萤](https://games55k.github.io/antigravity-lantern-fair/?scene=summer&weather=clear&hour=xu) · [金风掌灯](https://games55k.github.io/antigravity-lantern-fair/?scene=autumn&weather=clear&hour=you) · [冬夜听雪](https://games55k.github.io/antigravity-lantern-fair/?scene=winter&weather=snow&hour=xu)
+
 </div>
 
 ---
@@ -123,9 +125,11 @@ sh ~/.gemini/config/plugins/antigravity-lantern-fair/install.sh --uninstall
 
 > 仅需临时试用或前台调试时，也可在仓库目录直接运行 `npm run inject`（单次注入）、`npm start`（前台守护）或 `npm run remove`（移除当前注入）。
 
-### 👀 本地浏览器预览
+### 👀 在线体验与本地浏览器预览
 
-无需连接 Antigravity。预览页可以切换「原生 / 灯市」、深浅色与白天暖纸背景，也可以模拟思考、打铁花与上下文压缩燃放。
+无需安装或连接 Antigravity，直接打开 **[在线体验页](https://games55k.github.io/antigravity-lantern-fair/)** 即可切换四季、天气、十二时辰、深浅色与白天暖纸背景，也可模拟思考、打铁花与上下文压缩燃放，并点击「复制链接」分享当前景致。
+
+在本地源码目录也可以直接启动同样的预览页：
 
 ```sh
 npm run preview
@@ -216,6 +220,7 @@ Node.js 直接执行 `.ts` 入口，只使用可擦除的类型语法。守护�
 npm test                          # 无需安装开发依赖，检查插件、资源、数据库与生命周期
 npm ci                            # 按锁文件安装开发依赖
 npm run build                     # 生成浏览器脚本
+npm run build:site                # 导出可独立部署的静态预览站点到 dist/site
 npm run check                     # 严格类型检查、构建产物一致性检查和 npm test
 npm run test:browser              # 用本机 Google Chrome 测试渲染、控制面板和 CDP 全流程
 agy plugin validate --strict .    # 校验 Antigravity Plugin + Sidecar 清单
