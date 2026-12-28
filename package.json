@@ -17,6 +17,7 @@
     "test": "node test/run-tests.ts && node --test test/telemetry-binding.ts test/lifecycle.ts test/distribution.ts test/daemon.ts",
     "build": "node scripts/build.ts",
     "build:check": "node scripts/build.ts --check",
+    "build:site": "node scripts/build-site.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json && tsc -p tsconfig.tools.json",
     "test:browser": "node test/browser.ts && node --test test/browser-cdp.ts",
     "check": "npm run typecheck && npm run build:check && npm test"

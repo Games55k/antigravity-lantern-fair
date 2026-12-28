@@ -1,6 +1,25 @@
-import { CONDITIONS, SCENES, SEASONS as seasons, WATCHES as periods, member, type Config } from '../src/shared/config.ts';
+import { CONDITIONS, HOURS, SCENES, SEASONS as seasons, WATCHES as periods, member, type Config } from '../src/shared/config.ts';
 
 type Selection = Pick<Config, 'marketScene' | 'marketWeather' | 'marketHour' | 'seasonEffects'>;
+type Preset = {
+  id: string;
+  marketScene: Config['marketScene'];
+  marketHour: Config['marketHour'];
+  marketWeather: Config['marketWeather'];
+};
+
+const PRESETS: readonly Preset[] = [
+  { id: 'spring-rain', marketScene: 'spring', marketHour: 'mao', marketWeather: 'rain' },
+  { id: 'summer-fireflies', marketScene: 'summer', marketHour: 'xu', marketWeather: 'clear' },
+  { id: 'autumn-lanterns', marketScene: 'autumn', marketHour: 'you', marketWeather: 'clear' },
+  { id: 'winter-snow', marketScene: 'winter', marketHour: 'xu', marketWeather: 'snow' },
+];
+
+function parseFlag(value: string | null): boolean | null {
+  if (value === '1' || value === 'true') return true;
+  if (value === '0' || value === 'false') return false;
+  return null;
+}
 
 function get(id: 's-ctx'): HTMLInputElement;
 function get(id: 'v-ctx'): HTMLOutputElement;
@@ -21,19 +40,52 @@ editor.oninput = () => {
   send.querySelector('.arrow')!.toggleAttribute('hidden', !filled);
 };
 const cssText = await fetch('/src/runtime/composer-skin.css').then(r => r.text());
-let warmBg = true;
-const selection: Selection = { marketScene:'auto', marketWeather:'auto', marketHour:'auto', seasonEffects:true };
+const query = new URLSearchParams(location.search);
+const initialTheme = query.get('theme');
+if (initialTheme === 'light' || initialTheme === 'dark') {
+  document.documentElement.dataset.theme = initialTheme;
+}
+let warmBg = parseFlag(query.get('warm')) ?? true;
+get('b-warm').setAttribute('aria-pressed', String(warmBg));
+const initialScene = query.get('scene');
+const initialWeather = query.get('weather');
+const initialHour = query.get('hour');
+const selection: Selection = {
+  marketScene: member(SCENES, initialScene) ? initialScene : 'auto',
+  marketWeather: member(CONDITIONS, initialWeather) ? initialWeather : 'auto',
+  marketHour: member(HOURS, initialHour) ? initialHour : 'auto',
+  seasonEffects: parseFlag(query.get('effects')) ?? true,
+};
 const ctl = window.__agCny27Voxel = window.__agCny27VoxelFactory({
   cssText,
   initialContextPct: 42,
   config: { lightWarmBackground: warmBg, ...selection },
 });
+function buildUrl() {
+  const params = new URLSearchParams();
+  if (selection.marketScene !== 'auto') params.set('scene', selection.marketScene);
+  if (selection.marketWeather !== 'auto') params.set('weather', selection.marketWeather);
+  if (selection.marketHour !== 'auto') params.set('hour', selection.marketHour);
+  if (!selection.seasonEffects) params.set('effects', '0');
+  if (document.documentElement.dataset.theme === 'light') params.set('theme', 'light');
+  if (!warmBg) params.set('warm', '0');
+  const search = params.toString();
+  return location.pathname + (search ? '?' + search : '') + location.hash;
+}
+function syncUrl() {
+  try {
+    history.replaceState(null, '', buildUrl());
+  } catch {
+    // Ignore restricted history API contexts.
+  }
+}
 const branches = '子丑寅卯辰巳午未申酉戌亥';
 const names = ['夜半','鸡鸣','平旦','日出','食时','隅中','日中','日昳','晡时','日入','黄昏','人定'];
 const pad = (n: number) => String(n).padStart(2, '0');
 const local = get('b-local'), effects = get('b-effects');
 const sceneButtons = get('scenes').querySelectorAll<HTMLButtonElement>('[data-scene]');
 const weatherButtons = get('weather').querySelectorAll<HTMLButtonElement>('[data-weather]');
+const momentButtons = get('moments').querySelectorAll<HTMLButtonElement>('[data-preset]');
 const tours = [
   { key:'marketScene', button:get('b-season-tour'), label:'四季', delay:4000 },
   { key:'marketHour', button:get('b-tour'), label:'时辰', delay:3600 },
@@ -46,6 +98,18 @@ for (const button of sceneButtons) button.onclick = () => {
 for (const button of weatherButtons) button.onclick = () => {
   const value = button.dataset.weather;
   if (member(CONDITIONS, value)) select('marketWeather', value);
+};
+for (const button of momentButtons) button.onclick = () => {
+  const preset = PRESETS.find(item => item.id === button.dataset.preset);
+  if (!preset) return;
+  stopTour();
+  selection.marketScene = preset.marketScene;
+  selection.marketHour = preset.marketHour;
+  selection.marketWeather = preset.marketWeather;
+  selection.seasonEffects = true;
+  ctl.syncConfig({ ...selection });
+  refreshClock();
+  syncUrl();
 };
 effects.onclick = () => select('seasonEffects', !selection.seasonEffects);
 local.onclick = () => select('marketHour', 'auto');
@@ -87,6 +151,14 @@ function refreshClock() {
   });
   effects.disabled = original;
   effects.setAttribute('aria-pressed', String(selection.seasonEffects));
+  momentButtons.forEach(button => {
+    const preset = PRESETS.find(item => item.id === button.dataset.preset);
+    const active = Boolean(preset && selection.seasonEffects &&
+      selection.marketScene === preset.marketScene &&
+      selection.marketHour === preset.marketHour &&
+      selection.marketWeather === preset.marketWeather);
+    button.setAttribute('aria-pressed', String(active));
+  });
   get('local-time').textContent = pad(now.getHours()) + ':' + pad(now.getMinutes());
   get('hour-title').textContent = branches[current] + '时 · ' + names[current];
   hourButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === current)));
@@ -101,6 +173,7 @@ function select<K extends keyof Selection>(key: K, value: Selection[K], manual =
   selection[key] = value;
   ctl.syncConfig({ [key]: value });
   refreshClock();
+  if (manual) syncUrl();
 }
 function stopTour() {
   clearTimeout(timer);
@@ -122,7 +195,11 @@ for (const tour of tours) {
   tour.button.onclick = () => {
     const pause = touring === tour;
     stopTour();
-    if (pause) return refreshClock();
+    if (pause) {
+      refreshClock();
+      syncUrl();
+      return;
+    }
     touring = tour;
     advance();
   };
@@ -163,12 +240,51 @@ get('fair').onclick = () => setSkin(true);
 get('b-theme').onclick = () => {
   const html = document.documentElement;
   html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+  syncUrl();
 };
 get('b-warm').onclick = () => {
   warmBg = !warmBg;
   get('b-warm').setAttribute('aria-pressed', String(warmBg));
   ctl.syncConfig({ lightWarmBackground: warmBg });
+  syncUrl();
 };
+const copyButton = get('b-copy');
+const copyLabel = copyButton.querySelector('span')!;
+let copyResetTimer = 0;
+async function copyShareUrl() {
+  const url = new URL(buildUrl(), location.href).href;
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    const input = document.createElement('textarea');
+    input.value = url;
+    input.setAttribute('readonly', '');
+    input.style.cssText = 'position:fixed;opacity:0;pointer-events:none;top:0;left:0';
+    document.body.append(input);
+    input.select();
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    input.remove();
+  }
+  clearTimeout(copyResetTimer);
+  copyButton.dataset.copied = copied ? 'true' : 'false';
+  copyLabel.textContent = copied ? '已复制链接' : '复制失败';
+  copyResetTimer = setTimeout(() => {
+    delete copyButton.dataset.copied;
+    copyLabel.textContent = '复制链接';
+  }, 1800);
+}
+copyButton.onclick = () => { void copyShareUrl(); };
 get('b-fw').onclick = () => ctl.launchFirework();
 get('b-think').onclick = () => {
   const starting = get('cancel').hidden;

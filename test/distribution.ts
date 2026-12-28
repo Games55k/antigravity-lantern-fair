@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createPreviewServer } from '../preview/serve.ts';
+import { buildSite } from '../scripts/build-site.ts';
 import { PLUGIN_NAME } from '../src/cdp/port.ts';
+import { ROOT_DIR } from '../src/node-runtime.ts';
 import { syncPluginFiles } from '../src/install-plugin.ts';
 import { pluginFixture } from './plugin-fixture.ts';
 import { ASSETS } from '../src/shared/assets.ts';
@@ -83,5 +86,38 @@ test('The preview only serves bundled scripts, styles and the asset allowlist', 
     const result = await fetch(origin + file);
     assert.equal(result.status, 404, file);
     await result.text();
+  }
+});
+
+test('buildSite exports a self-contained static site with relative paths and all assets', t => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-site-'));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
+  const { files } = buildSite(outDir);
+  assert.ok(files.includes('.nojekyll'));
+  assert.ok(fs.statSync(path.join(outDir, '.nojekyll')).isFile());
+  assert.ok(fs.statSync(path.join(outDir, 'favicon.svg')).isFile());
+
+  for (const rel of ['index.html', 'preview.js', 'src/runtime/lantern-composer.js', 'src/runtime/composer-skin.css']) {
+    const content = fs.readFileSync(path.join(outDir, rel), 'utf8');
+    assert.doesNotMatch(content, /(?<!\.)\/src\/runtime\//, `${rel} must not contain root-absolute /src/runtime/`);
+    assert.doesNotMatch(content, /(?<!\.)\/preview\.js/, `${rel} must not contain root-absolute /preview.js`);
+  }
+
+  const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
+  assert.ok(html.includes('src="./preview.js"'));
+  assert.ok(html.includes('src="./src/runtime/lantern-composer.js"'));
+  assert.ok(html.includes('href="./favicon.svg"'));
+
+  const previewJs = fs.readFileSync(path.join(outDir, 'preview.js'), 'utf8');
+  assert.ok(previewJs.includes('./src/runtime/composer-skin.css'));
+
+  const exportedRuntime = fs.readdirSync(path.join(outDir, 'src', 'runtime'));
+  assert.deepEqual(exportedRuntime.sort(), [...ASSETS, 'lantern-composer.js', 'composer-skin.css'].sort());
+  for (const asset of ASSETS) {
+    assert.ok(
+      fs.readFileSync(path.join(outDir, 'src', 'runtime', asset))
+        .equals(fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', asset))),
+      asset
+    );
   }
 });

@@ -2,13 +2,45 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import type { Server } from 'node:http';
+import http, { type Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { Browser, Page } from 'playwright';
 import { createPreviewServer } from '../preview/serve.ts';
+import { buildSite } from '../scripts/build-site.ts';
 import { createFallbackHttpServer } from '../sidecars/daemon/panel-server.ts';
 import { DEFAULT_CONFIG, readConfig } from '../src/cdp/port.ts';
+
+const STATIC_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+};
+
+function createSubpathStaticServer(rootDir: string, basePath: string) {
+  const prefix = basePath.endsWith('/') ? basePath : basePath + '/';
+  const resolvedRoot = path.resolve(rootDir);
+  return http.createServer((req, res) => {
+    const pathname = (req.url || '/').split('?')[0];
+    if (!pathname.startsWith(prefix)) {
+      res.writeHead(404);
+      res.end('Not Found');
+      return;
+    }
+    const rel = pathname.slice(prefix.length) || 'index.html';
+    const filePath = path.resolve(resolvedRoot, rel);
+    if (!filePath.startsWith(resolvedRoot + path.sep) || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      res.writeHead(404);
+      res.end('Not Found');
+      return;
+    }
+    const ext = path.extname(filePath);
+    res.writeHead(200, { 'Content-Type': STATIC_MIME[ext] || 'application/octet-stream' });
+    fs.createReadStream(filePath).pipe(res);
+  });
+}
 
 async function withPage(browser: Browser, server: Server, check: (page: Page) => Promise<void>) {
   const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1024, height: 820 } });
@@ -74,8 +106,84 @@ async function checkPreview(page: Page) {
   assert.equal(await stage.getAttribute('data-weather'), 'snow');
 }
 
+async function checkStaticSite(browser: Browser) {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-site-ui-'));
+  const basePath = '/antigravity-lantern-fair/';
+  buildSite(temp);
+  const server = createSubpathStaticServer(temp, basePath);
+  const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1024, height: 820 } });
+  const errors: string[] = [];
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', msg => {
+    if (msg.type() === 'error') errors.push('Console error: ' + msg.text());
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const origin = 'http://127.0.0.1:' + address.port;
+    page.on('request', request => {
+      if (new URL(request.url()).origin !== origin) errors.push('Unexpected request to ' + request.url());
+    });
+    page.on('response', response => {
+      if (response.status() >= 400) errors.push(`HTTP ${response.status()} for ${response.url()}`);
+    });
+
+    await page.goto(origin + basePath + '?scene=winter&hour=xu&weather=snow');
+    const stage = page.locator('.ag-cny27-stage');
+    await stage.waitFor();
+    assert.equal(await stage.getAttribute('data-scene'), 'winter');
+    assert.equal(await stage.getAttribute('data-hour'), 'xu');
+    assert.equal(await stage.getAttribute('data-weather'), 'snow');
+    assert.equal(await page.getAttribute('#moments [data-preset="winter-snow"]', 'aria-pressed'), 'true');
+    assert.equal(
+      await page.getAttribute('.colophon a', 'href'),
+      'https://github.com/Games55k/antigravity-lantern-fair'
+    );
+
+    const presets = [
+      ['spring-rain', 'spring', 'mao', 'rain'],
+      ['summer-fireflies', 'summer', 'xu', 'clear'],
+      ['autumn-lanterns', 'autumn', 'you', 'clear'],
+    ] as const;
+    for (const [id, scene, hour, weather] of presets) {
+      await page.click(`#moments [data-preset="${id}"]`);
+      assert.equal(await stage.getAttribute('data-scene'), scene);
+      assert.equal(await stage.getAttribute('data-hour'), hour);
+      assert.equal(await stage.getAttribute('data-weather'), weather);
+      assert.equal(await page.getAttribute(`#moments [data-preset="${id}"]`, 'aria-pressed'), 'true');
+      const params = new URL(page.url()).searchParams;
+      assert.equal(params.get('scene'), scene);
+      assert.equal(params.get('hour'), hour);
+      assert.equal(params.get('weather'), weather);
+    }
+
+    await page.click('#b-copy');
+    await page.locator('#b-copy[data-copied]').waitFor();
+
+    await page.goto(origin + basePath + '?scene=invalid&hour=nope&weather=bogus&theme=light&warm=0&effects=0');
+    await stage.waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+    assert.equal(await page.getAttribute('#b-warm', 'aria-pressed'), 'false');
+    assert.equal(await page.getAttribute('#b-effects', 'aria-pressed'), 'false');
+    assert.equal(await page.getAttribute('#scenes [data-scene="auto"]', 'aria-pressed'), 'true');
+    assert.equal(await page.getAttribute('#weather [data-weather="auto"]', 'aria-pressed'), 'true');
+    assert.equal(await page.getAttribute('#b-local', 'aria-pressed'), 'true');
+
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 export async function checkBrowserPages(browser: Browser) {
   await withPage(browser, createPreviewServer(), checkPreview);
+  await checkStaticSite(browser);
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lantern-panel-ui-'));
   const configPath = path.join(temp, 'config.json');

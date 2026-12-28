@@ -8,6 +8,9 @@ daemon.log
 *.blend
 *.blend1
 
+# Static site export
+dist/
+
 # Dependencies & OS/Python artifacts
 node_modules/
 __pycache__/

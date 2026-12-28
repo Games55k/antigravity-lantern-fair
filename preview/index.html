@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="上元灯市 · Antigravity 输入框上的四季与十二时辰。春雨过桥，夏夜流萤，秋风落叶，冬夜听雪。">
   <title>上元灯市 · 四季上元与十二时辰</title>
   <link rel="icon" href="data:,">
   <style>
@@ -70,7 +71,7 @@
     }
     button:hover:not(:disabled) { color:var(--gold); }
     button:disabled { opacity:.4; cursor:not-allowed; }
-    button:focus-visible, input:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
     nav, footer, #scenes { color:var(--muted); font-size:13px; }
     .switch { display:flex; gap:1px; border:1px solid var(--line); border-radius:8px; padding:3px; }
     .switch button { padding:4px 14px; border-radius:5px; }
@@ -166,13 +167,70 @@
     .presets button { padding:2px 8px; border-radius:5px; border:1px solid var(--line); }
     output { font-variant-numeric:tabular-nums; color:var(--gold); min-width:32px; }
     footer[inert], #scenes[inert] { opacity:.35; }
-    .weather-panel, .hours-panel {
+    .moments-panel, .weather-panel, .hours-panel {
       flex-basis:100%;
       padding-bottom:14px;
       border-bottom:1px solid var(--line);
     }
-    .weather-panel, .hours-head, .hour-controls, footer h2 { display:flex; align-items:center; gap:16px; }
-    .weather-panel { flex-wrap:wrap; }
+    .moments-panel, .weather-panel, .hours-head, .hour-controls, footer h2 { display:flex; align-items:center; gap:16px; }
+    .moments-panel, .weather-panel { flex-wrap:wrap; }
+    .moments-panel { gap:10px 16px; }
+    #moments { display:flex; flex-wrap:wrap; gap:8px; }
+    #moments button {
+      padding:4px 11px;
+      border-radius:7px;
+      border:1px solid var(--line);
+      font:500 13px/1.4 "Songti SC","STSong",serif;
+      letter-spacing:.06em;
+      color:var(--ink);
+    }
+    #moments button:hover:not(:disabled) { color:var(--gold); border-color:currentColor; }
+    #moments button[aria-pressed="true"] {
+      color:var(--gold);
+      background:var(--active);
+      border-color:currentColor;
+    }
+    .copy-link {
+      margin-left:auto;
+      min-height:30px;
+      padding:0 10px;
+      border:1px solid var(--line);
+      border-radius:7px;
+      color:var(--muted);
+    }
+    .copy-link:hover:not(:disabled), .copy-link[data-copied="true"] {
+      color:var(--gold);
+      border-color:currentColor;
+    }
+    .copy-link .check { display:none; }
+    .copy-link[data-copied="true"] .link-icon { display:none; }
+    .copy-link[data-copied="true"] .check { display:block; }
+    .colophon {
+      margin-top:20px;
+      padding-top:14px;
+      border-top:1px solid var(--line);
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      flex-wrap:wrap;
+      gap:8px 16px;
+      color:var(--muted);
+      font-size:12px;
+    }
+    .colophon p { margin:0; }
+    .colophon a {
+      display:inline-flex;
+      align-items:center;
+      gap:5px;
+      color:var(--ink);
+      text-decoration:none;
+      padding:3px 10px;
+      border:1px solid var(--line);
+      border-radius:7px;
+      white-space:nowrap;
+    }
+    .colophon a:hover { color:var(--gold); border-color:currentColor; }
+    .colophon svg { width:14px; height:14px; }
     .weather-panel .hour-controls { margin-left:auto; }
     #weather button { padding:4px 10px; }
     #b-effects { gap:8px; }
@@ -246,6 +304,8 @@
       #weather svg { display:none; }
     }
     @media(max-width:600px) {
+      #moments { order:1; width:100%; display:grid; grid-template-columns:repeat(2, 1fr); }
+      #moments button { padding:5px 0; }
       #weather { order:1; width:100%; }
       #weather button { flex:1; padding:4px 0; }
       #weather svg { display:block; }
@@ -264,6 +324,8 @@
       label { gap:7px; }
       .hours-head, .hour-controls, footer h2 { gap:8px; }
       footer h2 { font-size:15px; }
+      #moments button { font-size:12px; }
+      .colophon { font-size:11.5px; }
     }
     @media(max-width:410px) {
       #scenes button, #weather button { font-size:12px; gap:4px; }
@@ -275,7 +337,8 @@
       h1 { font-size:18px; }
       nav .switch button { padding-inline:7px; }
       #scenes svg, #weather svg, #b-local svg { display:none; }
-      #b-local, .tour { gap:3px; }
+      #b-local, .tour, .copy-link { gap:3px; }
+      .copy-link { padding:0 7px; }
       .hours-head, .hour-controls { gap:5px; }
       #hour-title { font-size:12px; }
       .actions.presets { flex-wrap:wrap; }
@@ -356,6 +419,20 @@
       </div>
     </div>
     <footer>
+      <section class="moments-panel" aria-label="四时佳景与分享">
+        <h2>景致</h2>
+        <div id="moments" role="group" aria-label="精选场景">
+          <button data-preset="spring-rain" aria-pressed="false" title="春 · 卯时 · 细雨">春雨初市</button>
+          <button data-preset="summer-fireflies" aria-pressed="false" title="夏 · 戌时 · 晴天">夏夜流萤</button>
+          <button data-preset="autumn-lanterns" aria-pressed="false" title="秋 · 酉时 · 晴天">金风掌灯</button>
+          <button data-preset="winter-snow" aria-pressed="false" title="冬 · 戌时 · 小雪">冬夜听雪</button>
+        </div>
+        <button id="b-copy" class="copy-link" title="复制当前时景链接">
+          <svg class="link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+          <span>复制链接</span>
+        </button>
+      </section>
       <section class="weather-panel" aria-label="天气与季节动效">
         <h2>天气</h2>
         <div id="weather" class="switch" role="group" aria-label="灯市天气">
@@ -410,6 +487,13 @@
         </div>
       </div>
     </footer>
+    <aside class="colophon" aria-label="项目信息">
+      <p>上元灯市 · Antigravity 输入框上的四季与十二时辰。在线体验无需安装，可将此景安装到桌面端。</p>
+      <a href="https://github.com/Games55k/antigravity-lantern-fair" target="_blank" rel="noopener noreferrer">
+        GitHub · 安装到 Antigravity
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+      </a>
+    </aside>
   </main>
   <script src="/src/runtime/lantern-composer.js"></script>
   <script type="module" src="/preview.js"></script>
